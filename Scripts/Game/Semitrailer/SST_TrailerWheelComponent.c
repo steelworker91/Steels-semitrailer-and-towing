@@ -1,4 +1,4 @@
-// Trailer wheel. Rolls with the distance the root entity travels and can be moved up/down by the
+// Trailer wheel. Rolls with the distance its trailer travels and can be moved up/down by the
 // trailer suspension. It has the vanilla wheel hit zone; shot flat it gives the suspension a smaller
 // radius, like SCR_WheelHitZone does for the wheel simulation of a vehicle.
 
@@ -19,6 +19,7 @@ class SST_TrailerWheelComponent : ScriptComponent
 	protected float m_fDestroyedRadiusScale;
 
 	protected DamageManagerComponent m_Damage;
+	protected IEntity m_Body;		// what the wheel rolls along with: its trailer, else the root parent
 
 	protected vector m_aBase[4];
 	protected bool m_bBaseSet;
@@ -70,7 +71,18 @@ class SST_TrailerWheelComponent : ScriptComponent
 	//------------------------------------------------------------------------------------------------
 	override void EOnFrame(IEntity owner, float timeSlice)
 	{
-		IEntity root = owner.GetRootParent();
+		// a coupled trailer hangs below its tractor, the root parent would be the truck
+		if (!m_Body)
+		{
+			SST_SemiTrailerComponent trailer = SST_SemiTractorComponent.FindTrailerOf(owner.GetParent());
+			if (trailer)
+				m_Body = trailer.GetOwner();
+		}
+
+		IEntity root = m_Body;
+		if (!root)
+			root = owner.GetRootParent();
+
 		if (!root || root == owner || m_fRadius <= 0.01)
 			return;
 

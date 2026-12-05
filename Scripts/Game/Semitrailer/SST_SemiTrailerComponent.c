@@ -29,7 +29,7 @@ class SST_SemiTrailerComponent : ScriptComponent
 	[Attribute("0.7", UIWidgets.EditBox, "Damping of the suspension and the roll, 1 = no bouncing at all, below 0.5 it bounces noticeably", category: "Suspension")]
 	protected float m_fDamping;
 
-	[Attribute("1", UIWidgets.EditBox, "How much of the weight on the kingpin is added to the mass of the tractor, 0 = none", category: "Suspension")]
+	[Attribute("1", UIWidgets.EditBox, "How much of the weight on the kingpin is added to the mass of the tractor, 0 = none (only on a tractor with Kingpin Mass on)", category: "Suspension")]
 	protected float m_fKingpinLoad;
 
 	[Attribute("1", UIWidgets.EditBox, "How much the trailer leans out of a curve, 1 = as its mass and the height of its load make it, 0 = not at all", category: "Suspension")]
@@ -124,6 +124,7 @@ class SST_SemiTrailerComponent : ScriptComponent
 	protected typename m_CargoType;
 
 	protected bool m_bLayersInit;
+	protected bool m_bNoVehicles;		// coupled, on the driver's machine (SST_SemiTractorComponent.Tow)
 	protected ref array<int> m_aGeomMasks = {};
 	protected int m_iCargoGeom = -1;
 
@@ -440,10 +441,10 @@ class SST_SemiTrailerComponent : ScriptComponent
 	//! Ground only: the tractor may still stand under the legs, a dolly has its trailer on top
 	protected static bool ParkFilter(notnull IEntity e)
 	{
-		IEntity root = e.GetRootParent();
-		if (root == s_TraceSelf || (s_TraceTowed && root == s_TraceTowed))
+		if (SST_SemiTractorComponent.IsPartOf(e, s_TraceSelf) || SST_SemiTractorComponent.IsPartOf(e, s_TraceTowed))
 			return false;
 
+		IEntity root = e.GetRootParent();
 		return !ChimeraCharacter.Cast(root) && !Vehicle.Cast(root);
 	}
 
@@ -483,6 +484,19 @@ class SST_SemiTrailerComponent : ScriptComponent
 			return null;
 
 		return hitch.GetTrailer();
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! false: none of the colliders collide with vehicles (the driver's machine while coupled)
+	void SetVehicleCollision(bool collide)
+	{
+		if (m_bNoVehicles == !collide)
+			return;
+
+		m_bNoVehicles = !collide;
+		Physics phys = GetOwner().GetPhysics();
+		if (phys && m_bLayersInit)
+			ApplyLayers(phys);
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -1006,11 +1020,10 @@ class SST_SemiTrailerComponent : ScriptComponent
 	//------------------------------------------------------------------------------------------------
 	protected static bool TraceFilter(notnull IEntity e)
 	{
-		IEntity root = e.GetRootParent();
-		if (root == s_TraceSelf || (s_TraceTractor && root == s_TraceTractor))
+		if (SST_SemiTractorComponent.IsPartOf(e, s_TraceSelf) || SST_SemiTractorComponent.IsPartOf(e, s_TraceTractor))
 			return false;
 
-		return !ChimeraCharacter.Cast(root);
+		return !ChimeraCharacter.Cast(e.GetRootParent());
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -1047,6 +1060,8 @@ class SST_SemiTrailerComponent : ScriptComponent
 			int mask = m_aGeomMasks[i];
 			if (i == m_iCargoGeom && !m_bHasCargo)
 				mask = 0;
+			else if (m_bNoVehicles)
+				mask = mask & ~EPhysicsLayerDefs.VehicleSimple;
 
 			phys.SetGeomInteractionLayer(i, mask);
 		}

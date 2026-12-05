@@ -78,7 +78,10 @@ class SST_SemiTractorComponent : ScriptGameComponent
 	[Attribute("", UIWidgets.EditBox, "Tow hook from this action context of the vehicle (vanilla trucks: tow_hook). With Tow hitch it replaces the fifth wheel position, without it the tractor takes drawbar trailers there as well. Empty = none", category: "Coupling")]
 	protected string m_sHitchContext;
 
-	[Attribute("0.8", UIWidgets.EditBox, "Most a semitrailer adds to the mass of the tractor, times the tractor's own mass", category: "Coupling")]
+	[Attribute("0", UIWidgets.CheckBox, "Adds the weight on the kingpin to the mass of the tractor. Off: the tractor keeps the mass vanilla tuned it for; made heavier it sits deep in its springs and with ping the driver's prediction drifts from the server (it hops on its rear axles)", category: "Coupling")]
+	protected bool m_bKingpinMass;
+
+	[Attribute("0.8", UIWidgets.EditBox, "Most a semitrailer adds to the mass of the tractor, times the tractor's own mass (only with Kingpin Mass on)", category: "Coupling")]
 	protected float m_fMaxKingpinLoad;
 
 	[Attribute("1", UIWidgets.EditBox, "How much the mass of the train slows the tractor down: 1 = it pulls away like a vehicle of that mass, 0 = the train costs nothing", params: "0 1", category: "Coupling")]
@@ -249,8 +252,9 @@ class SST_SemiTractorComponent : ScriptGameComponent
 	{
 		s_aTractors.RemoveItem(this);
 
-		// the trailer stays where it is
+		// the trailer stays where it is; a child would be deleted with us
 		IEntity trailer = GetTrailer();
+		DetachTrailer();
 		if (trailer && !trailer.IsDeleted() && Replication.IsServer() && GetGame() && GetGame().InPlayMode())
 			Uncouple();
 
@@ -321,6 +325,9 @@ class SST_SemiTractorComponent : ScriptGameComponent
 		if (!m_TrailerComp)
 			m_TrailerComp = SST_SemiTrailerComponent.Cast(m_Trailer.FindComponent(SST_SemiTrailerComponent));
 
+		// it parks in world space
+		DetachTrailer();
+
 		if (m_TrailerComp)
 			m_TrailerComp.OnUncoupled(GetOwner());
 
@@ -346,6 +353,8 @@ class SST_SemiTractorComponent : ScriptGameComponent
 	//------------------------------------------------------------------------------------------------
 	protected void ClearTrailer()
 	{
+		DetachTrailer();
+
 		if (m_TrailerComp && m_TrailerComp.GetTractor() == GetOwner())
 		{
 			m_TrailerComp.SetTractor(null);
@@ -366,6 +375,69 @@ class SST_SemiTractorComponent : ScriptGameComponent
 	}
 
 	//------------------------------------------------------------------------------------------------
+	//! While coupled the trailer hangs in our hierarchy on the clients. With ping the engine moves the
+	//! driver's tractor once more after EOnPostFrame (the server correcting its prediction; measured
+	//! up to ~0.35 m at 64 km/h in most frames) and only what hangs in its hierarchy goes along, the way
+	//! vanilla keeps seats and turrets on a vehicle (LAV25_turret_base.et: its own kinematic collision
+	//! body, a child of the vehicle). ApplyPose sets the trailer relative to us.
+	//! Not on the server, nothing corrects the tractor there.
+	protected void AttachTrailer(IEntity owner, IEntity trailer)
+	{
+		// already ours, or something else carries it
+		if (Replication.IsServer() || trailer.GetParent())
+			return;
+
+		owner.AddChild(trailer, -1, EAddChildFlags.AUTO_TRANSFORM | EAddChildFlags.RECALC_LOCAL_TRANSFORM);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! Out of our hierarchy, staying where it is, and colliding with vehicles again
+	protected void DetachTrailer()
+	{
+		if (m_TrailerComp)
+			m_TrailerComp.SetVehicleCollision(true);
+
+		IEntity owner = GetOwner();
+		if (owner && m_Trailer && !m_Trailer.IsDeleted() && m_Trailer.GetParent() == owner)
+			owner.RemoveChild(m_Trailer, true);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! e is entity or hangs somewhere below it. Coupled trailers hang below their tractor, so the root
+	//! parent of a trailer part is the vehicle at the front of the train, not the trailer.
+	static bool IsPartOf(IEntity e, IEntity entity)
+	{
+		if (!entity)
+			return false;
+
+		while (e)
+		{
+			if (e == entity)
+				return true;
+
+			e = e.GetParent();
+		}
+
+		return false;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! The trailer e belongs to: e or the nearest parent with a SST_SemiTrailerComponent, null if none
+	static SST_SemiTrailerComponent FindTrailerOf(IEntity e)
+	{
+		while (e)
+		{
+			SST_SemiTrailerComponent trailer = SST_SemiTrailerComponent.Cast(e.FindComponent(SST_SemiTrailerComponent));
+			if (trailer)
+				return trailer;
+
+			e = e.GetParent();
+		}
+
+		return null;
+	}
+
+	//------------------------------------------------------------------------------------------------
 	//! The vehicle at the front of the train this entity is in (the entity itself when nothing tows it)
 	static IEntity GetChainHead(IEntity entity)
 	{
@@ -379,6 +451,15 @@ class SST_SemiTractorComponent : ScriptGameComponent
 		}
 
 		return entity;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! The driver's machine: it predicts the vehicle and the server corrects it. Vanilla simulates a
+	//! vehicle where it is the authority or the owner proxy (SCR_PushVehicleAction.ApplyForce).
+	protected static bool IsPredictedHere(IEntity vehicle)
+	{
+		RplComponent rpl = RplComponent.Cast(vehicle.FindComponent(RplComponent));
+		return rpl && rpl.IsOwnerProxy();
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -623,6 +704,13 @@ class SST_SemiTractorComponent : ScriptGameComponent
 		}
 
 		m_TrailerComp.SetTractor(owner);
+		AttachTrailer(owner, trailer);
+
+		// On the driver's machine the trailer doesn't collide with vehicles. When the server corrects
+		// the driver's prediction, the engine puts the truck back where the server had it (speed x ping
+		// behind, 9 m at 200 km/h with 160 ms) and replays the last inputs. The trailer stays where it
+		// is, so the truck drove into the colliders around the trailer's axles and was thrown up.
+		m_TrailerComp.SetVehicleCollision(!IsPredictedHere(GetChainHead(owner)));
 
 		// in a road train every trailer takes the lights of the vehicle at the front
 		m_fLightTimer += timeSlice;
@@ -962,9 +1050,10 @@ class SST_SemiTractorComponent : ScriptGameComponent
 	//! Only what stands firm: no vehicles, trailers or people, and nothing a truck knocks over
 	protected static bool ObstacleFilter(notnull IEntity e)
 	{
-		IEntity root = e.GetRootParent();
-		if (root == s_TraceTractor || root == s_TraceTrailer || (s_TraceTowed && root == s_TraceTowed))
+		if (IsPartOf(e, s_TraceTractor) || IsPartOf(e, s_TraceTrailer) || IsPartOf(e, s_TraceTowed))
 			return false;
+
+		IEntity root = e.GetRootParent();
 
 		if (ChimeraCharacter.Cast(root) || Vehicle.Cast(root) || root.FindComponent(SST_SemiTrailerComponent))
 			return false;
@@ -1005,10 +1094,11 @@ class SST_SemiTractorComponent : ScriptGameComponent
 	}
 
 	//------------------------------------------------------------------------------------------------
-	//! The weight of our semitrailer on the kingpin [kg], no more than the tractor is allowed to take
+	//! The weight of our semitrailer on the kingpin [kg], no more than the tractor is allowed to take.
+	//! 0 unless m_bKingpinMass is on: the tractor then keeps the mass vanilla tuned it for.
 	protected float KingpinMass(IEntity owner)
 	{
-		if (m_TrailerComp.HasDrawbar())
+		if (!m_bKingpinMass || m_TrailerComp.HasDrawbar())
 			return 0;
 
 		Physics phys = owner.GetPhysics();
@@ -1538,7 +1628,20 @@ class SST_SemiTractorComponent : ScriptGameComponent
 		mat[1] = up * c - right * s;
 		mat[2] = fwd;
 		mat[3] = tractor.CoordToParent(m_vCouple) + m_vKingOffset;
-		trailer.SetWorldTransform(mat);
+		if (trailer.GetParent() == tractor)
+		{
+			vector local[4];
+			local[0] = tractor.VectorToLocal(mat[0]);
+			local[1] = tractor.VectorToLocal(mat[1]);
+			local[2] = tractor.VectorToLocal(mat[2]);
+			local[3] = tractor.CoordToLocal(mat[3]);
+			trailer.SetLocalTransform(local);
+		}
+		else
+		{
+			trailer.SetWorldTransform(mat);
+		}
+
 		trailer.Update();
 
 		foreach (int i, float comp : m_aComp)
@@ -1579,11 +1682,10 @@ class SST_SemiTractorComponent : ScriptGameComponent
 	protected static bool TraceFilter(notnull IEntity e)
 	{
 		// the dolly (or trailer) our trailer tows sits right behind it, under its rear end
-		IEntity root = e.GetRootParent();
-		if (root == s_TraceTractor || root == s_TraceTrailer || (s_TraceTowed && root == s_TraceTowed))
+		if (IsPartOf(e, s_TraceTractor) || IsPartOf(e, s_TraceTrailer) || IsPartOf(e, s_TraceTowed))
 			return false;
 
-		return !ChimeraCharacter.Cast(root);
+		return !ChimeraCharacter.Cast(e.GetRootParent());
 	}
 
 	//------------------------------------------------------------------------------------------------
