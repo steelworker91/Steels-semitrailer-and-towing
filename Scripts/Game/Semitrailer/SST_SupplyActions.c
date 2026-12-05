@@ -11,11 +11,8 @@ class SST_SupplyActionHelper
 		if (!owner)
 			return null;
 
-		SST_SemiTrailerComponent trailer = SST_SemiTrailerComponent.Cast(owner.FindComponent(SST_SemiTrailerComponent));
-		if (!trailer && owner.GetRootParent())
-			trailer = SST_SemiTrailerComponent.Cast(owner.GetRootParent().FindComponent(SST_SemiTrailerComponent));
-
-		return trailer;
+		// the nearest one up: a coupled trailer hangs below its tractor
+		return SST_SemiTractorComponent.FindTrailerOf(owner);
 	}
 
 	//------------------------------------------------------------------------------------------------

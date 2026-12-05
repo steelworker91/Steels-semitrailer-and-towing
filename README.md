@@ -19,6 +19,8 @@ Both use the same two pieces on the truck: the `SST_SemiTractorComponent` and th
 ## How it works, in short
 
 - There is no physics joint between truck and trailer. The tractor keeps the trailer's **kingpin** on its **fifth wheel** and moves the trailer behind it every frame (on every machine, nothing about the pose is sent over the network).
+- While coupled, the trailer hangs in the tractor's **hierarchy** on the clients (`AddChild`) and is set relative to it. With ping the engine corrects the driver's truck after the scripts have run; only what hangs below the truck moves along with that, the way vanilla keeps seats and turrets on a vehicle. The server keeps the trailer out of the truck's hierarchy. On uncoupling the trailer leaves the hierarchy again.
+- On the driver's machine a coupled trailer does **not collide with vehicles**. When the server corrects the driver's prediction, the engine puts the truck back where the server had it (speed × ping behind, about 9 m at 200 km/h with 160 ms) and replays the last inputs. The trailer stays where it is, so the truck drove into the colliders around the trailer's axles and was thrown up, and the whole train jumped back and forth at speed. The server and the other players keep the trailer's collision with vehicles; on uncoupling it collides on the driver's machine again.
 - The **origin of every trailer is its kingpin**. The tractor only needs to know where the kingpin sits on its fifth wheel: that is `m_vFifthWheel`, in the truck's own space.
 - Coupling: back the truck under a parked trailer, the jaws lock once the kingpin is on the plate.
   Uncoupling is a user action at the front left of the trailer.
@@ -49,12 +51,17 @@ Both use the same two pieces on the truck: the `SST_SemiTractorComponent` and th
 | `m_fHandCoupleRadius`        | `0`           | Distance for coupling a drawbar trailer (dolly) by hand, 0 = what the action allows [m].                                                                                                  |
 | `m_bTowHitch`                | off           | The truck has a tow hitch instead of a fifth wheel: only drawbar trailers (dollies) couple.                                                                                               |
 | `m_sHitchContext`            | empty         | Action context that marks the tow hook (vanilla trucks: `tow_hook`). With a fifth wheel as well, the truck takes a dolly on the hook and a semitrailer on the fifth wheel, one at a time. |
-| `m_fMaxKingpinLoad`          | `0.8`         | Most a semitrailer adds to the mass of the truck, times the truck's own physics mass (M923A1: 8071 kg, Ural 4320: 7062 kg). |
-| `m_fTrainDrag`               | `1`           | How much the mass of the whole train slows the truck down. `1` = the engine pulls away like in a vehicle of that mass, `0` = only the weight on the fifth wheel counts. |
-| `m_fTrainPush`               | `0`           | Braking with a train: how much of the mass that is not on the truck pushes it while the driver brakes. `0` = the trailers brake themselves completely, `1` = they have no brakes. With `0` only the weight on the fifth wheel lengthens the braking distance: an M923A1 with a loaded semitrailer brakes with about 3.3 to 3.7 m/s2, where a loaded tractor of its time had to reach about 3.3 m/s2 (FMVSS 121 before 2009: 355 ft from 60 mph). The brakes of a vehicle can't be changed from script, so that mass goes into the wheels of the truck (`WheelSetMassState`): heavy wheels take longer to stop, without any weight on the suspension. It counts for the handbrake too. |
+| `m_bKingpinMass`             | off           | Adds the weight on the kingpin to the physics mass of the truck. Off by default, see below. |
+| `m_fMaxKingpinLoad`          | `0.8`         | With `m_bKingpinMass` on: most a semitrailer adds to the mass of the truck, times the truck's own physics mass (M923A1: 8071 kg, Ural 4320: 7062 kg). |
+| `m_fTrainDrag`               | `1`           | How much the mass of the whole train slows the truck down. `1` = the engine pulls away like in a vehicle of that mass, `0` = the train costs nothing (with `m_bKingpinMass` on: only the weight on the fifth wheel counts). |
+| `m_fTrainPush`               | `0`           | Braking with a train: how much of the mass that is not on the truck pushes it while the driver brakes. `0` = the trailers brake themselves completely, `1` = they have no brakes. With `0` the train does not lengthen the braking distance, with `m_bKingpinMass` on the weight on the fifth wheel does: an M923A1 with a loaded semitrailer then brakes with about 3.3 to 3.7 m/s2, where a loaded tractor of its time had to reach about 3.3 m/s2 (FMVSS 121 before 2009: 355 ft from 60 mph). The brakes of a vehicle can't be changed from script, so that mass goes into the wheels of the truck (`WheelSetMassState`): heavy wheels take longer to stop, without any weight on the suspension. It counts for the handbrake too. |
 | `m_bObstacles`               | on            | The trailer stops at buildings, walls and rocks: it slides off where a small turn about the kingpin frees it, otherwise the truck is held there. Trees, fences and other things a truck knocks over don't stop it. Only the server checks; while the trailer touches something the clients get its angle and follow it. |
 
-While a semitrailer is coupled, the weight on its kingpin (trailer mass incl. load × (1 − `m_fAxleShare`) × `m_fKingpinLoad`, default 1) is added to the physics mass of the truck. The truck sits deeper, leans more and takes longer to speed up and to stop, more so with a loaded trailer. Uncoupled it has its own mass again. The rest of the train (all trailers with their loads) is too heavy for the truck's suspension, so it is not in the mass: the engine's peak torque and power go down instead, by the ratio of that mass to the mass of the whole train, the way vanilla does it for a damaged engine. The brakes are not changed, how much the train lengthens the braking distance is set with `m_fTrainPush`. `m_fKingpinLoad 0` on a trailer turns that off. Drawbar trailers (dollies) add nothing. How much the trailer's own suspension and roll are damped is `m_fDamping` on `SST_SemiTrailerComponent` (default `0.7`, 1 = no bouncing at all).
+The truck keeps its own physics mass while it tows. The mass of the train works through the engine: its peak torque and power go down by the ratio of the mass the truck moves by its own physics to the mass of the whole train, the way vanilla does it for a damaged engine. The brakes are not changed, how much the train lengthens the braking distance is set with `m_fTrainPush`.
+
+Why the truck is not made heavier: vanilla sets its vehicles to their curb weight and tunes them for it (BI wiki, *Vehicle: Wheeled Simulation*), no vanilla script changes the mass of a vehicle. The rear axles of the M923A1 have 10 cm of travel (`SpringRate 185`, `MaxTravelUp 0.1`); with the weight on the kingpin on top (3150 kg with the base trailer, up to 6457 kg with `m_fMaxKingpinLoad 0.8`) they work deep in that travel and swing longer. Vehicles are server authoritative: the driver's machine predicts its truck and replays its inputs whenever the server corrects it, so the longer the ping, the more a small difference grows. A coupled truck hopped on its rear axles at about 130 ms ping. On an open road SST changes two things on the truck itself, its engine pull (as vanilla does for engine damage) and its mass (which vanilla never does).
+
+`m_bKingpinMass` adds the weight on the kingpin anyway (trailer mass incl. load × (1 − `m_fAxleShare`) × `m_fKingpinLoad`, default 1, at most `m_fMaxKingpinLoad` × the truck's own mass): the truck sits deeper, leans more and takes longer to stop. Uncoupled it has its own mass again. `m_fKingpinLoad 0` on a trailer leaves its weight out. Drawbar trailers (dollies) add nothing. How much the trailer's own suspension and roll are damped is `m_fDamping` on `SST_SemiTrailerComponent` (default `0.7`, 1 = no bouncing at all).
 
 ### Engine of a tractor
 
@@ -297,7 +304,11 @@ A road train moves up to 64 links behind the truck, every dolly and every traile
 
 ## C. Your own trailers
 
-A trailer is a `GenericEntity` with `SST_SemiTrailerComponent`; its origin is the kingpin. `SST_Semitrailer_Base.et` is the example. The framework scripts give it more abilities through components on the trailer prefab:
+A trailer is a `GenericEntity` with `SST_SemiTrailerComponent`; its origin is the kingpin. `SST_Semitrailer_Base.et` is the example. It needs a `Hierarchy` component (the base has one), a coupled trailer hangs below its tractor.
+
+For scripts: on a coupled trailer `GetRootParent()` returns the vehicle at the front of the train on the clients, the trailer itself on the server. To find the trailer a part belongs to, use `SST_SemiTractorComponent.FindTrailerOf(entity)` (the entity or its nearest parent with a `SST_SemiTrailerComponent`).
+
+The framework scripts give it more abilities through components on the trailer prefab:
 
 | Ability | What goes on the trailer | Example |
 | ------- | ------------------------ | ----------------------- |
@@ -306,6 +317,34 @@ A trailer is a `GenericEntity` with `SST_SemiTrailerComponent`; its origin is th
 | Supplies | `SCR_ResourceComponent` like on the vanilla supply truck, `SST_SupplyCargoStorageComponent` for the item room (shrinks the more supplies are loaded) | `SST_Semitrailer_Supply.et` |
 | Fuel tank that refuels and burns | `SCR_FuelManagerComponent` in a slot (`m_sCargoComponent "SCR_FuelManagerComponent"` on the trailer), `SST_TankerDamageManagerComponent` | `SST_Semitrailer_Tanker.et` |
 | Rear tow hitch for a dolly | `SST_SemiTractorComponent` with `m_bTowHitch 1`, `SST_TowHitch.et` as child | `SST_Semitrailer_Base.et` (framework) |
+
+### Wheels
+
+A trailer wheel is a prefab with a `SST_TrailerWheelComponent`. The stock one is `SST_TrailerWheel.et`, the vanilla M923A1 rear wheel with its tyre hit zone and a hub. The wheels sit in slots of the trailer's `SlotManagerComponent`, one `EntitySlotInfo` per wheel, the way vanilla vehicles carry theirs:
+
+```
+SlotManagerComponent "{5BA4CFE569FEC603}" {
+ Slots {
+  EntitySlotInfo Wheel_R01 {
+   Offset 0.915 -0.6 -8.925
+   Prefab "{D553F41C315036F1}Prefabs/Vehicles/Wheeled/Semitrailer/Parts/SST_TrailerWheel.et"
+  }
+  EntitySlotInfo Wheel_L01 {
+   Offset -0.915 -0.6 -8.925
+   Angles 0 180 0
+   Prefab "{D553F41C315036F1}Prefabs/Vehicles/Wheeled/Semitrailer/Parts/SST_TrailerWheel.et"
+  }
+ }
+}
+```
+
+- `Offset` is the wheel centre in trailer space (the origin is the kingpin). The trailer takes its track and the place of its bogie from x and z of every wheel it finds. The height it stands at comes from `m_fAxleY` and `m_fWheelRadius` of the `SST_SemiTrailerComponent`, so keep the y of the offsets at `m_fAxleY`.
+- `m_fWheelRadius` (trailer) and `m_fRadius` (wheel prefab) are the radius the wheel **stands and rolls on**, not the radius of the tyre mesh. Take the `Radius` from the wheel simulation of the truck the wheel belongs to: `0.57` for the M923A1 wheel (the default), `0.6` for the Ural-4320. With the mesh radius the tyre only touches the ground with the tips of its tread and looks as if it floats; vanilla trucks stand a few centimetres into their tyres the same way. For a scaled wheel multiply by the scale.
+- Left wheels are turned around with `Angles 0 180 0`.
+- The slots need no bones in the model and their names are free (`Wheel_L01` is the vanilla pattern).
+- A child prefab of the trailer can give one slot another wheel prefab or move it, the other wheels stay as they are.
+- Wheels that are child entities in the trailer prefab are found as well.
+- On a trailer with a damage manager: vanilla destroys whatever sits in the slots of a destroyed entity and deletes parts whose destruction handler has `m_bDeleteAfterParentDestroyed` set, which is the default. `SST_TrailerWheel.et` switches it off, so a wreck keeps its wheels (with destroyed tyres). `SST_TankerDamageManagerComponent` repairs them together with the trailer.
 
 ### Load and suspension
 
@@ -324,6 +363,8 @@ Add-ons that put other loads on a trailer override `GetExtraLoadMass()` (what is
 ### Vehicle deck
 
 The "Load onto trailer" action is on every vehicle: the framework overrides the vanilla `Vehicle_Base.et` (and `VehicleSalvageActionEntity.et` for wrecks). It shows up next to a trailer with `SST_VehicleCarrierComponent` and puts the vehicle on the deck, front first. `SST_UnloadCarrierAction` at the rear takes the rearmost one off again.
+
+A vehicle is only loaded when it is empty and its engine is off ("Turn its engine off first"). While it stands on the deck its engine can't be started: `SST_CarrierEngine.c` refuses the start in the vanilla `OnBeforeEngineStart` of the vehicle controller, for cars and helicopters. Other scripts can ask `SST_VehicleCarrierComponent.IsOnDeck(vehicle)`.
 
 | Attribute | Default | What it does |
 | --------- | ------- | ------------ |

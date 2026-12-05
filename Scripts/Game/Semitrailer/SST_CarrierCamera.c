@@ -3,9 +3,15 @@
 // camera data from it without a null check: the trailer has none, getting in and switching the view gave a
 // null pointer. Here the camera keeps the trailer as root (it is what moves, OnUpdate compares against it)
 // and takes the camera data from the vehicle that sits in it.
+// A coupled trailer hangs below its tractor, then the root is the truck (it has camera data of its own).
+// The camera keeps the truck as root, takes the data from the vehicle on the deck and follows that
+// vehicle every frame, the trailer swings against the truck.
 
 modded class CharacterCamera3rdPersonVehicle
 {
+	protected IEntity m_SST_DeckVehicle;	// vehicle on a trailer deck the camera centres on
+	protected vector m_vSST_DeckCentre;	// that centre in the space of the vehicle
+
 	//------------------------------------------------------------------------------------------------
 	override void InitCameraData()
 	{
@@ -16,11 +22,19 @@ modded class CharacterCamera3rdPersonVehicle
 			return;
 		}
 
+		m_SST_DeckVehicle = null;
 		BaseCompartmentSlot compartment = compartmentAccess.GetCompartment();
 		IEntity compartmentOwner = compartment.GetOwner();
 		IEntity root = compartmentOwner.GetRootParent();
 		IEntity vehicle = compartment.GetVehicle();
-		if (!root || !vehicle || root == vehicle || root.FindComponent(SCR_VehicleCameraDataComponent))
+		if (!root || !vehicle || root == vehicle)
+		{
+			super.InitCameraData();
+			return;
+		}
+
+		bool onTrailer = SST_SemiTractorComponent.FindTrailerOf(vehicle.GetParent()) != null;
+		if (!onTrailer && root.FindComponent(SCR_VehicleCameraDataComponent))
 		{
 			super.InitCameraData();
 			return;
@@ -91,10 +105,27 @@ modded class CharacterCamera3rdPersonVehicle
 			centre = (mins + maxs) * 0.5;
 		}
 
+		m_SST_DeckVehicle = vehicle;
+		m_vSST_DeckCentre = centre;
+
 		vector toRoot[4];
 		if (EntityUtils.GetChildToAncestorTransform(vehicle, root, toRoot))
 			centre = centre.Multiply4(toRoot);
 
 		m_vCameraCenter = centre;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	override void OnUpdate(float pDt, out ScriptedCameraItemResult pOutResult)
+	{
+		// the deck vehicle moves against the truck when the trailer swings
+		if (m_SST_DeckVehicle && m_OwnerVehicle && m_SST_DeckVehicle != m_OwnerVehicle)
+		{
+			vector toRoot[4];
+			if (EntityUtils.GetChildToAncestorTransform(m_SST_DeckVehicle, m_OwnerVehicle, toRoot))
+				m_vCameraCenter = m_vSST_DeckCentre.Multiply4(toRoot);
+		}
+
+		super.OnUpdate(pDt, pOutResult);
 	}
 }
