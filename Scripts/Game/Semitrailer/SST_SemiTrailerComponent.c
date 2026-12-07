@@ -126,6 +126,9 @@ class SST_SemiTrailerComponent : ScriptComponent
 	protected bool m_bLayersInit;
 	protected bool m_bNoVehicles;		// coupled, on the driver's machine (SST_SemiTractorComponent.Tow)
 	protected ref array<int> m_aGeomMasks = {};
+	protected ref array<int> m_aNoVehicleGeoms = {};	// indices of m_sNoVehicleGeoms
+	protected bool m_bSolidWreck;		// destroyed and nothing under it: m_sNoVehicleGeoms collide with vehicles again
+	protected bool m_bVehicleFound;
 	protected int m_iCargoGeom = -1;
 
 	protected bool m_bWheelsFound;
@@ -180,6 +183,7 @@ class SST_SemiTrailerComponent : ScriptComponent
 		SetEventMask(owner, EntityEvent.FRAME);
 		GetGame().GetCallqueue().CallLater(FreezeCargo, 0, false);
 		GetGame().GetCallqueue().CallLater(UpdateCargo, 500, true);
+		GetGame().GetCallqueue().CallLater(UpdateWreckCollision, 1000, true);
 
 		if (Replication.IsServer())
 		{
@@ -195,6 +199,7 @@ class SST_SemiTrailerComponent : ScriptComponent
 		if (GetGame() && GetGame().GetCallqueue())
 		{
 			GetGame().GetCallqueue().Remove(UpdateCargo);
+			GetGame().GetCallqueue().Remove(UpdateWreckCollision);
 			GetGame().GetCallqueue().Remove(FreezeCargo);
 			GetGame().GetCallqueue().Remove(ParkIfFree);
 			GetGame().GetCallqueue().Remove(CheckParked);
@@ -566,6 +571,52 @@ class SST_SemiTrailerComponent : ScriptComponent
 		}
 
 		return sum;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! A wreck can't be coupled any more, so once no vehicle stands under it, the colliders over the
+	//! tractor (m_sNoVehicleGeoms) collide with vehicles again. Repaired, they don't.
+	protected void UpdateWreckCollision()
+	{
+		bool solid = IsWrecked() && !m_Tractor;
+		if (solid == m_bSolidWreck)
+			return;
+
+		// a tractor that's still under the front would be thrown out of the colliders
+		if (solid && IsVehicleInside())
+			return;
+
+		m_bSolidWreck = solid;
+		Physics phys = GetOwner().GetPhysics();
+		if (phys && m_bLayersInit)
+			ApplyLayers(phys);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected bool IsVehicleInside()
+	{
+		IEntity owner = GetOwner();
+		vector mins, maxs;
+		vector mat[4];
+		owner.GetBounds(mins, maxs);
+		owner.GetTransform(mat);
+
+		m_bVehicleFound = false;
+		owner.GetWorld().QueryEntitiesByOBB(mins, maxs, mat, OnVehicleFound, IsOtherVehicle);
+		return m_bVehicleFound;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected bool IsOtherVehicle(IEntity ent)
+	{
+		return Vehicle.Cast(ent) && ent.GetRootParent() != GetOwner();
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected bool OnVehicleFound(IEntity ent)
+	{
+		m_bVehicleFound = true;
+		return false;
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -1040,12 +1091,11 @@ class SST_SemiTrailerComponent : ScriptComponent
 		// the front of the trailer sits over the tractor, keep vehicles out of those colliders
 		array<string> names = {};
 		m_sNoVehicleGeoms.Split(" ", names, true);
-		int vehicleLayer = EPhysicsLayerDefs.VehicleSimple;
 		foreach (string name : names)
 		{
 			int idx = phys.GetGeom(name);
 			if (idx >= 0)
-				m_aGeomMasks[idx] = m_aGeomMasks[idx] & ~vehicleLayer;
+				m_aNoVehicleGeoms.Insert(idx);
 		}
 
 		m_iCargoGeom = phys.GetGeom(m_sCargoGeom);
@@ -1060,7 +1110,7 @@ class SST_SemiTrailerComponent : ScriptComponent
 			int mask = m_aGeomMasks[i];
 			if (i == m_iCargoGeom && !m_bHasCargo)
 				mask = 0;
-			else if (m_bNoVehicles)
+			else if (m_bNoVehicles || (!m_bSolidWreck && m_aNoVehicleGeoms.Contains(i)))
 				mask = mask & ~EPhysicsLayerDefs.VehicleSimple;
 
 			phys.SetGeomInteractionLayer(i, mask);

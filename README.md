@@ -21,6 +21,7 @@ Both use the same two pieces on the truck: the `SST_SemiTractorComponent` and th
 - There is no physics joint between truck and trailer. The tractor keeps the trailer's **kingpin** on its **fifth wheel** and moves the trailer behind it every frame (on every machine, nothing about the pose is sent over the network).
 - While coupled, the trailer hangs in the tractor's **hierarchy** on the clients (`AddChild`) and is set relative to it. With ping the engine corrects the driver's truck after the scripts have run; only what hangs below the truck moves along with that, the way vanilla keeps seats and turrets on a vehicle. The server keeps the trailer out of the truck's hierarchy. On uncoupling the trailer leaves the hierarchy again.
 - On the driver's machine a coupled trailer does **not collide with vehicles**. When the server corrects the driver's prediction, the engine puts the truck back where the server had it (speed × ping behind, about 9 m at 200 km/h with 160 ms) and replays the last inputs. The trailer stays where it is, so the truck drove into the colliders around the trailer's axles and was thrown up, and the whole train jumped back and forth at speed. The server and the other players keep the trailer's collision with vehicles; on uncoupling it collides on the driver's machine again.
+- The colliders over the tractor (`m_sNoVehicleGeoms`, on the tanker the whole tank) never collide with vehicles, so a truck can back under the trailer. A **destroyed** trailer can't be coupled any more: once no vehicle stands under it, those colliders collide with vehicles again, until it is repaired.
 - The **origin of every trailer is its kingpin**. The tractor only needs to know where the kingpin sits on its fifth wheel: that is `m_vFifthWheel`, in the truck's own space.
 - Coupling: back the truck under a parked trailer, the jaws lock once the kingpin is on the plate.
   Uncoupling is a user action at the front left of the trailer.
@@ -94,6 +95,8 @@ VehicleWheeledSimulation "{731B26FCA2F19855}" {
 ```
 
 With twice the torque through the vanilla reverse gear the truck stuttered on a dedicated server whenever it backed up. Half the ratio and the vanilla throttle limits at half the engine speed give the wheels the torque and the top speed of the vanilla truck in reverse. If you give your own tractor more power, check its reverse gear the same way: the Ural-4320 did not need it, its reverse gear (5.2) is about as long as its first (5.07).
+
+SSTTExpanded also has 900 hp tractors, `SST_M923A1_Tractor_900` (US) and `Soviet/SST_Ural4320_Tractor_900`: 900 PS = 662 kW, torque and clutch scaled from the vanilla engine by the same factor (M923A1: 3417 Nm, clutch 5627; Ural-4320: 3321 Nm, clutch 3761). The M923A1 gets its reverse gear by the rule above: 10.76 / 3.68 = 2.93 and `ReverseCurve 544 0.8 653 0.5 761 0`; the Ural-4320 keeps its own. On both sides in front of the doors they carry a small black "900" (18 x 8 cm), a vehicle part like the vanilla `Ural4320_FIA_CoatOfArms_decal.et` (`Parts/SST_Decal900_M923.et`, `Parts/SST_Decal900_Ural.et`, material `SST_Decal900.emat`: black rough paint in `SST_Decal900_BCR.edds`, reflections as the vanilla `Coat_of_arms_FIA.emat`). M923A1: on the cowl panel between the fender and the vanilla placard (the placard is a decal of the vanilla body, a quad on top of it is hidden). Ural-4320: on the panel under the air intake, in front of the door hinges. The quads sit 5 mm in front of the panel of the vanilla body (LOD0, plane fitted per side), made in `_sst_work/badge/SST_900Badge.blend`.
 
 ---
 
@@ -315,7 +318,8 @@ The framework scripts give it more abilities through components on the trailer p
 | Vehicle deck (load vehicles and helicopters, unload at the rear) | `SST_VehicleCarrierComponent`, a `UserActionContext` `carrier_ramp` at the rear with `SST_UnloadCarrierAction` on it | `SST_Semitrailer_Carrier.et`, `SST_Semitrailer_Lowboy.et` |
 | Straps or lashing chains for the load | `SST_CargoStrapComponent`, contexts `straps_fl/fr/rl/rr` with `SST_CargoStrapAction` (`m_iMode` 0 normal, 1 no visual straps, 2 can't come loose, 3 lashing chains) | `SST_Semitrailer_Base.et` (framework) |
 | Supplies | `SCR_ResourceComponent` like on the vanilla supply truck, `SST_SupplyCargoStorageComponent` for the item room (shrinks the more supplies are loaded) | `SST_Semitrailer_Supply.et` |
-| Fuel tank that refuels and burns | `SCR_FuelManagerComponent` in a slot (`m_sCargoComponent "SCR_FuelManagerComponent"` on the trailer), `SST_TankerDamageManagerComponent` | `SST_Semitrailer_Tanker.et` |
+| Destructible, burnt wreck | `SST_TrailerDamageManagerComponent` with a hull hit zone and `m_aWreckMaterials` (see Destruction) | `SST_Semitrailer_Base.et` (framework) |
+| Fuel tank that refuels and burns | `SCR_FuelManagerComponent` in a slot (`m_sCargoComponent "SCR_FuelManagerComponent"` on the trailer), `SST_TankerDamageManagerComponent` with an `SST_TankerFuelHitZone` | `SST_Semitrailer_Tanker.et` |
 | Rear tow hitch for a dolly | `SST_SemiTractorComponent` with `m_bTowHitch 1`, `SST_TowHitch.et` as child | `SST_Semitrailer_Base.et` (framework) |
 
 ### Wheels
@@ -344,7 +348,8 @@ SlotManagerComponent "{5BA4CFE569FEC603}" {
 - The slots need no bones in the model and their names are free (`Wheel_L01` is the vanilla pattern).
 - A child prefab of the trailer can give one slot another wheel prefab or move it, the other wheels stay as they are.
 - Wheels that are child entities in the trailer prefab are found as well.
-- On a trailer with a damage manager: vanilla destroys whatever sits in the slots of a destroyed entity and deletes parts whose destruction handler has `m_bDeleteAfterParentDestroyed` set, which is the default. `SST_TrailerWheel.et` switches it off, so a wreck keeps its wheels (with destroyed tyres). `SST_TankerDamageManagerComponent` repairs them together with the trailer.
+- Colliders of the trailer model around the wheels must not be fire geometry: the tyre brings its own (`UTM_FG_rim_*` of the vanilla wheel, `FireView`). A `VehicleFireView` box over the bogie catches the shots, and only the strip of tyre below it can be shot flat. The stock models give `UBX_bogie` the vanilla preset `Vehicle`: it collides with vehicles and characters, shots go through to the tyres.
+- On a trailer with a damage manager: vanilla destroys whatever sits in the slots of a destroyed entity and deletes parts whose destruction handler has `m_bDeleteAfterParentDestroyed` set, which is the default. `SST_TrailerWheel.et` switches it off, so a wreck keeps its wheels (with destroyed tyres); the Ural wheels of SSTTExpanded (`SST_TrailerWheel_RU_L/R.et`) do the same. Wheels that are child entities are destroyed by `SST_TrailerDamageManagerComponent` the same way, and it repairs all of them together with the trailer.
 
 ### Load and suspension
 
@@ -377,6 +382,8 @@ A vehicle is only loaded when it is empty and its engine is off ("Turn its engin
 | `m_fMaxMass` | `30000` | Max load [kg] |
 | `m_fMaxSpeed` | `1` | Max speed of the trailer for loading and unloading [m/s] |
 
+On the deck a vehicle is not simulated (`SimulationState.COLLISION`, a child of the trailer) and only collides with characters: every collider that characters bump into gets the layer `CharCollide` instead of its own layers (`SetDeckLayers`), fire and view geometry stay. Players walk against it and can stand on it, shots hit it, AI sees it. Vehicles, the tractor too, go through it, for the same reason the trailer doesn't collide with vehicles on the driver's machine. Off the deck it gets its own layers back.
+
 Loaded vehicles count into the trailer mass and can be strapped down with the trailer's straps. A trailer that loads from somewhere else than its rear end can inherit the component and override `DistanceToRamp` and `UnloadRearmost` (the Sd.Ah. 116 does that).
 
 > Another mod that overrides `Vehicle_Base.et` too (the C-130 mod does) changes the same `additionalActions` list. Check in game that the actions of both mods show up on a vehicle when they are loaded together.
@@ -385,11 +392,52 @@ Loaded vehicles count into the trailer mass and can be strapped down with the tr
 
 "Lash down with chains" holds the loads with four chains each instead of straps: from low on the front and the rear of the load across to the other side of the deck ahead of and behind it, so the two chains at each end cross like on a rail flatcar. They go to the nearest ring when the trailer has rings, and every chain has a turnbuckle. Chains work loose like straps, only slower (`m_fChainWear`, default `0.25`). The chain piece and the turnbuckle are `m_sChainPrefab` and `m_sTensionerPrefab` on `SST_CargoStrapComponent`; a piece is 0.5 m long along +Z from its origin and is stretched a little to fit.
 
+### Destruction
+
+Every trailer of SST and SSTTExpanded has a `SST_TrailerDamageManagerComponent`. The hull is a vanilla `SCR_VehicleHitZone` with the HP, damage reduction and threshold of the vanilla truck hull (`Wheeled_Truck_Base.et`, `Vehicle_Base.et`): 4000 HP, reduction 10, threshold 2. Explosive ×2.8, all other multipliers 0: bullets, fragments, collisions and fire do nothing, explosions (mines, rockets, charges) break it. With the vanilla ×0.33 an RPG-7 (PG-7VL) took 4 %: its blast brings 500–565 explosive damage to the trailer (server log, GM_Eden), ×2.8 − 10 = 1390–1570, so three hits destroy a trailer.
+
+Explosions find their targets with a query around them. In a world whose terrain has no valid size ("SCR_MapEntity: Cannot get the size from terrain" in the log) that query finds nothing, so nothing takes explosion damage there; test on a vanilla world. The destruction handler has `m_bAllowHideWreck 0`: the trailer keeps its model.
+
+Destroyed, the trailer
+- gets burnt materials on the same models, like the tanker: `m_aWreckMaterials` gives a material for every material slot whose name contains `m_sMaterialName` (not case sensitive, `SST_Semitrailer` matches `SST_Semitrailer` and `SST_SemitrailerPaint`). It is used for the trailer model and for its parts without a damage manager of their own (tow hitch, fifth wheel). Wheels get `m_sWheelWreckMaterial` (vanilla M923A1 wreck wheel, on the Soviet trailers the Ural one), hubs `m_sHubWreckMaterial`, slots with "decal" in the name `m_sDecalWreckMaterial` (transparent). A model without a burnt material stays as it is; loads and lights are left alone,
+- is dropped from its tractor,
+- loses its wheels (destroyed tyres) and its load: the vehicles on the deck (`GetStrapLoads`) are destroyed, the supplies set to 0.
+
+Repaired (game master), it gets the materials of its prefab back (MERDC, FIA paint): the remap is built from the `Materials` of the prefab's `MeshObject`, like vanilla `SCR_Global.GetModelAndRemapFromResource`. Vanilla puts the prefab model back with its default materials one frame after the repair (`SCR_DestructionBaseHandler.OnRepair`), so the paint goes on 100 ms later.
+
+The burnt materials are copies of the tanker ones with the paint NMO of each model on `UV set 2` (`SST_SemitrailerWreck`, `SST_WheelHubWreck`, `SST_FifthWheelWreck`, `SST_TowHitchWreck` in SST; `SST_CarrierDeckWreck`, `SST_SupplyDeckWreck`, `SST_LowboyWreck`, `SST_DollyWreck` in SSTTExpanded). The tow hitch has one UV set, its material reads the NMO from it.
+
+A child prefab that brings its own damage manager switches the inherited one off with `Enabled 0` on that component, as vanilla does for inherited damage managers (the emissive light entities of the BTR-70 and the Ural). The fuel trailers do that.
+
+`m_bLogDamage` (category Debug, off by default) writes every hit into the server log, before and after the multipliers: `[SST] SST_Semitrailer_Base.et: EXPLOSIVE 1234 on Hull, hull 2766 / 4000`.
+
+#### Mines
+
+Pressure mines go off under the wheels of a towed trailer (`SST_TrailerMines.c`). Vanilla mines go off on a physics contact (`SCR_PressureTriggerComponent.EOnContact`); a trailer is posed by script and makes none. So the server checks every 100 ms the stretch each tyre rolled over since the last check (0.35 m to either side of the tyre contact point, so a fast trailer misses none) against the armed mines with the vanilla rule: the weight on one wheel (trailer mass / wheel count) has to reach the min. weight of the mine (150 kg for the AT mines, 10 kg for the AP mines), the mine has to be armed and its arming time over. The armed mines are kept in a list (in `SCR_PressureTriggerComponent.ActivateTrigger`, out in `DisarmTrigger`), so no world query is needed.
+
 ### Fuel tank
 
-`SST_TankerDamageManagerComponent` swaps in burnt materials when the trailer is destroyed. The materials belong to the trailer's model, so the prefab sets them: `m_sTankWreckMaterial`, `m_sTrailerWreckMaterial`, `m_sHubWreckMaterial`, `m_sWheelWreckMaterial`, `m_sDecalWreckMaterial`. Empty = that part stays as it is.
+`SST_TankerDamageManagerComponent` is a `SST_TrailerDamageManagerComponent` (wreck, wheels, tractor as above) with the tank on top. The burnt tank and frame are `m_sTankWreckMaterial` and `m_sTrailerWreckMaterial` (slots `SST_Tank*`, `SST_Semitrailer*`); `m_aWreckMaterials` gives the rest (tow hitch).
+
+The tank takes hits like the fuel tank of a vanilla truck. The fuel trailer has a hit zone `FuelTank` of the class `SST_TankerFuelHitZone`, an `SCR_FuelHitZone` with the values of the vanilla `FuelTank.conf` and `FuelTank_Truck.conf`: 450 HP, kinetic ×5. Hits make it leak; once it is destroyed, further hits go to the hull as incendiary damage (×0.1, incendiary hits ×8). The hull is an `SST_TankerHullHitZone` with the fire values of the vanilla `Vehicle_Base.et` hull. That is the vanilla `SCR_FlammableHitZone`, which shows its smoke and fire at one point (`m_vParticleOffset`); the same particles also come out at `m_aExtraParticleOffsets`. On the tanker these points are the three lids on top of the tank, so smoke and fire only come out of the lids. As on the vanilla vehicles, the damage manager has the repair smoke handling (`m_RepairConfig` with `RepairSmokeHandlingConfig.conf`), so after a repair the smoke goes down according to the health that is left. It starts to smoke, catches fire and burns down; destroyed with enough fuel in the tank, it bursts. The fuel node is in the vanilla fuel system in the `FuelTank` slot, and the hit zone finds it there by `m_iFuelTankID`. Both sides of the tank carry the vanilla repair actions for the hull (which also puts out a fire) and for the fuel tank (contexts `tank_repair_l`, `tank_repair_r`). Not taken over: the fire area damage and the burning fuel tank fire of `SCR_VehicleDamageManagerComponent`, because the trailer is not a vehicle.
+
+In the Game Master a trailer is a system (`SCR_EditableSystemComponent`), and the vanilla tooltip of systems shows no armor. SSTTExpanded adds the armor and condition lines of the vehicle tooltip to the system tooltip (`Configs/Editor/Tooltips/EntityTooltips.conf`); they only show on entities with a damage manager. Every SST trailer has one, no vanilla system has one.
+
+The tank model needs fire geometry that lies on the paint: `UTM_FG_tank` (trimesh, preset `FireView`), made from the tank faces of LOD2, like `UTM_FG_Fuel` of the vanilla `M923A1_Fuel_tank.xob`. The boxes `UBX_tank` and `UBX_tankbase` only collide with vehicles (preset `Vehicle`). As fire geometry they caught the shots away from the paint (11 cm in front of the upper sides, up to 43 cm above the shoulders), so no bullet hole showed.
 
 ---
+
+### Game Master
+
+A trailer is a system in the editor (`SCR_EditableSystemComponent`). Its context menu has:
+
+- **Couple to truck** (`SST_CoupleTrailerContextAction`): couples the trailer to the nearest free truck whose fifth wheel is within 5 m of the kingpin (a dolly: its drawbar eye to a tow hook). Within 3 m the trailer slides onto the plate as it stands, further away it is lined up straight behind the truck. Added to the vanilla context actions with an override of `Configs/Editor/ActionLists/Context/TempEdit.conf`. The icons of load and of the straps are in `UI/Textures/Editor/SST_ContextAction_*` (load: the vanilla "get out" icon with the arrow turned around; unload uses the vanilla one).
+- **Load onto trailer** on a vehicle (`SST_LoadOnCarrierContextAction`): puts it on the nearest vehicle trailer (carrier, lowboy), with the same rules as the players' "Load onto trailer" action: within 25 m of the ramps, empty, engine off, room and load left on the deck.
+- **Strap down load**, **Strap down load (no visual straps)**, **Strap down load (can't come loose)**, **Lash down with chains**, **Release straps** (`SST_StrapContextAction`, `m_iMode` and `m_bRelease` like `SST_CargoStrapAction`): on the trailer or on a vehicle on its deck, for everything on the deck, while the train stands. They only show when there is something to do, like the actions at the sides of the trailer.
+- **Unload from trailer** on a vehicle on a deck (`SST_UnloadFromCarrierContextAction`): like "Unload" at the ramps, only the rearmost vehicle and while the trailer stands. Its straps come off (`SST_CargoStrapComponent.ReleaseLoad`), the others stay on.
+- The vanilla **Repair** action and the **fire, smoke and extinguish** actions, which vanilla only shows for vehicles: Repair on every trailer with a damage manager (all of them), fire and smoke on a trailer with a flammable hull (the fuel trailers). They are own entries in the same override (`SST_HealTrailerContextAction`, `SST_SetFireTrailerContextAction` in `SST_EditorContextActions.c`); a modded class of the vanilla actions is an unknown class when the vanilla config is loaded.
+
+The context menu only lists actions that can be done right now: "Couple to truck" only shows with a free truck (an SST tractor) close enough, "Load onto trailer" only with a vehicle trailer that takes the vehicle, "Unload from trailer" only on the rearmost vehicle.
 
 ## Testing
 
@@ -398,6 +446,7 @@ Loaded vehicles count into the trailer mass and can be strapped down with the tr
 3. Check from the side that the trailer sits level on the plate. If it hangs too high or too low, correct `y` of `m_vFifthWheel`; if it couples too far forward or back, correct `z`.
 4. Drive a full turn: trailer and cab must not cut into each other. If they do, move the fifth wheel back a little (smaller `z`) or lower `m_fMaxArticulation`.
 5. Uncouple at the front left of the trailer and drive away. The trailer stays on its legs.
+6. Destruction: lay an AT mine in front of a trailer wheel and tow the trailer over it, or hit the trailer with a rocket. The log shows every hit (`[SST] ...`). Destroyed, it is dropped from the truck and stays with burnt materials; Repair in the Game Master brings back its paint and tyres.
 
 ## Troubleshooting
 

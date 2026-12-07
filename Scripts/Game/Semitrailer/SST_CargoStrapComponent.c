@@ -301,6 +301,29 @@ class SST_CargoStrapComponent : ScriptComponent
 	}
 
 	//------------------------------------------------------------------------------------------------
+	//! Server: the straps of one load come off, the others stay (game master unloading it)
+	void ReleaseLoad(IEntity load)
+	{
+		if (!Replication.IsServer() || !load)
+			return;
+
+		int i = IndexOf(load);
+		if (i < 0)
+			return;
+
+		m_aIds.RemoveOrdered(i);
+		if (i < m_aStage.Count())
+			m_aStage.RemoveOrdered(i);
+		if (i < m_aMode.Count())
+			m_aMode.RemoveOrdered(i);
+		if (i < m_aWear.Count())
+			m_aWear.RemoveOrdered(i);
+
+		Replication.BumpMe();
+		OnStrapsChanged();
+	}
+
+	//------------------------------------------------------------------------------------------------
 	protected int GetMode(int i)
 	{
 		if (i < m_aMode.Count())
@@ -714,6 +737,11 @@ class SST_CargoStrapComponent : ScriptComponent
 		if (wasOff)
 			phys.ChangeSimulationState(SimulationState.COLLISION);
 
+		// on a vehicle deck it only collides with characters, the traces need its own colliders
+		SST_VehicleCarrierComponent carrier = SST_VehicleCarrierComponent.FindCarrierOf(load);
+		if (carrier)
+			carrier.SetDeckLayers(load, false);
+
 		// vehicles are held by their tyres, helicopters by their rotor blades, everything else gets
 		// the straps over the top
 		VehicleWheeledSimulation sim = VehicleWheeledSimulation.Cast(load.FindComponent(VehicleWheeledSimulation));
@@ -724,6 +752,9 @@ class SST_CargoStrapComponent : ScriptComponent
 			StrapWheels(owner, load, sim, local, sag);
 		else if (!heli || !StrapRotor(owner, load, heli, local, lo, hi, sag))
 			StrapAround(owner, load, local, lo, hi, sag);
+
+		if (carrier)
+			carrier.SetDeckLayers(load, true);
 
 		if (wasOff)
 			phys.ChangeSimulationState(SimulationState.NONE);

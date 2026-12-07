@@ -595,6 +595,45 @@ class SST_SemiTractorComponent : ScriptGameComponent
 	}
 
 	//------------------------------------------------------------------------------------------------
+	//! Game master: the free tractor whose fifth wheel (or tow hook) is nearest to the kingpin (or
+	//! drawbar eye) of the trailer, within radius. How they stand doesn't matter, coupling lines the
+	//! trailer up behind it (InitState, ResetState).
+	static SST_SemiTractorComponent FindNearestTractor(IEntity trailer, float radius)
+	{
+		vector kingpin = trailer.GetOrigin();
+		SST_SemiTractorComponent nearest;
+		float nearestDist = radius;
+		foreach (SST_SemiTractorComponent tractor : s_aTractors)
+		{
+			if (!tractor || tractor.GetTrailer() || tractor.IsDestroyed() || !tractor.CanTow(trailer))
+				continue;
+
+			float dist = vector.Distance(tractor.GetCouplePointFor(trailer), kingpin);
+			if (dist <= nearestDist)
+			{
+				nearest = tractor;
+				nearestDist = dist;
+			}
+		}
+
+		return nearest;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! Where the kingpin (or drawbar eye) of this trailer would hang on us, world space
+	vector GetCouplePointFor(IEntity trailer)
+	{
+		return GetOwner().CoordToParent(CouplePoint(HasDrawbar(trailer)));
+	}
+
+	//------------------------------------------------------------------------------------------------
+	bool IsDestroyed()
+	{
+		DamageManagerComponent damage = DamageManagerComponent.Cast(GetOwner().FindComponent(DamageManagerComponent));
+		return damage && damage.GetState() == EDamageState.DESTROYED;
+	}
+
+	//------------------------------------------------------------------------------------------------
 	//! Server: lock the jaws when we back under a parked trailer
 	protected void ScanForTrailer(IEntity owner, float timeSlice)
 	{

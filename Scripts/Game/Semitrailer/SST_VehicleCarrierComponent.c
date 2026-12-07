@@ -1,5 +1,6 @@
 // Vehicle deck of a carrier semitrailer. Works like the cargo hold of the C-130 mod: a vehicle that is
-// loaded loses its physics, becomes a child of the trailer and is put on the deck. Vehicles are packed
+// loaded is no longer simulated, becomes a child of the trailer and is put on the deck. On the deck it
+// only collides with characters (SetDeckLayers), shots still hit it. Vehicles are packed
 // from the headboard backwards, the last one may stick out at the rear. Unloading takes the rearmost
 // vehicle off and puts it on the ground behind the trailer.
 //
@@ -52,6 +53,7 @@ class SST_VehicleCarrierComponent : ScriptComponent
 	protected float m_fCleanupTimer;
 	protected ref array<vector> m_aNodePos = {};
 	protected ref map<RplId, bool> m_mNwkOn = new map<RplId, bool>();
+	protected ref map<RplId, ref array<int>> m_mLayers = new map<RplId, ref array<int>>();	// own collider layers of the vehicles on the deck
 
 	protected static ref array<SST_VehicleCarrierComponent> s_aCarriers = {};
 
@@ -308,7 +310,8 @@ class SST_VehicleCarrierComponent : ScriptComponent
 		{
 			phys.SetVelocity(vector.Zero);
 			phys.SetAngularVelocity(vector.Zero);
-			phys.ChangeSimulationState(SimulationState.NONE);
+			phys.ChangeSimulationState(SimulationState.COLLISION);
+			SetDeckLayers(vehicle, true);
 		}
 
 		vector prevPos = vehicle.GetOrigin();
@@ -510,6 +513,7 @@ class SST_VehicleCarrierComponent : ScriptComponent
 		if (vehicle.GetParent() == GetOwner())
 			GetOwner().RemoveChild(vehicle, true);
 
+		RestoreLayers(vehicle);
 		Physics phys = vehicle.GetPhysics();
 		if (phys)
 			phys.ChangeSimulationState(SimulationState.SIMULATION);
@@ -563,8 +567,8 @@ class SST_VehicleCarrierComponent : ScriptComponent
 	}
 
 	//------------------------------------------------------------------------------------------------
-	//! Keeps the vehicles on the deck. Getting in and out turns the vehicle body back on, it is turned
-	//! off again once nobody sits in it (never while somebody does).
+	//! Keeps the vehicles on the deck. Getting in and out turns the vehicle body back on, it goes back
+	//! to collision only once nobody sits in it (never while somebody does).
 	override void EOnFrame(IEntity owner, float timeSlice)
 	{
 		vector pos = owner.GetOrigin();
@@ -637,11 +641,11 @@ class SST_VehicleCarrierComponent : ScriptComponent
 				continue;
 
 			SimulationState state = phys.GetSimulationState();
-			if (state != SimulationState.NONE && !HasOccupants(vehicle))
+			if (state != SimulationState.COLLISION && !HasOccupants(vehicle))
 			{
 				phys.SetVelocity(vector.Zero);
 				phys.SetAngularVelocity(vector.Zero);
-				phys.ChangeSimulationState(SimulationState.NONE);
+				phys.ChangeSimulationState(SimulationState.COLLISION);
 			}
 
 			vector mat[4];
@@ -721,6 +725,82 @@ class SST_VehicleCarrierComponent : ScriptComponent
 		vehicle.GetWorldTransform(mat);
 		GetOwner().RemoveChild(vehicle);
 		vehicle.SetWorldTransform(mat);
+		RestoreLayers(vehicle);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! The carrier whose deck the vehicle sits on, null if none
+	static SST_VehicleCarrierComponent FindCarrierOf(IEntity vehicle)
+	{
+		if (!vehicle || !vehicle.GetParent())
+			return null;
+
+		return SST_VehicleCarrierComponent.Cast(vehicle.GetParent().FindComponent(SST_VehicleCarrierComponent));
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! On the deck a vehicle only collides with characters (walk against it, stand on it, AI) and the
+	//! camera, shots still hit its fire geometry. Vehicles, the tractor too, go through it: when the
+	//! server corrects the driver's truck, it must not be thrown against the load (like the trailer
+	//! colliders on the driver's machine). false puts its own layers back for a moment (strap traces).
+	void SetDeckLayers(IEntity vehicle, bool deck)
+	{
+		Physics phys = vehicle.GetPhysics();
+		RplComponent rpl = RplComponent.Cast(vehicle.FindComponent(RplComponent));
+		if (!phys || !rpl)
+			return;
+
+		array<int> own;
+		if (!m_mLayers.Find(rpl.Id(), own))
+		{
+			if (!deck)
+				return;
+
+			own = {};
+			for (int g = 0, geomCount = phys.GetNumGeoms(); g < geomCount; g++)
+			{
+				own.Insert(phys.GetGeomInteractionLayer(g));
+			}
+
+			m_mLayers.Set(rpl.Id(), own);
+		}
+
+		int n = own.Count();
+		if (phys.GetNumGeoms() < n)
+			n = phys.GetNumGeoms();
+
+		for (int i = 0; i < n; i++)
+		{
+			int mask = own[i];
+			if (deck)
+				mask = DeckMask(mask);
+
+			phys.SetGeomInteractionLayer(i, mask);
+		}
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! Off the deck: its own collider layers back for good
+	protected void RestoreLayers(IEntity vehicle)
+	{
+		SetDeckLayers(vehicle, false);
+
+		RplComponent rpl = RplComponent.Cast(vehicle.FindComponent(RplComponent));
+		if (rpl)
+			m_mLayers.Remove(rpl.Id());
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! Fire and view geometry stay. Every collider that characters bump into gets CharCollide instead,
+	//! which only collides with characters, AI and the camera (interaction matrix of the project).
+	protected static int DeckMask(int mask)
+	{
+		int solid = EPhysicsLayerDefs.Default | EPhysicsLayerDefs.Static | EPhysicsLayerDefs.Vehicle | EPhysicsLayerDefs.Terrain | EPhysicsLayerDefs.Dynamic | EPhysicsLayerDefs.Vegetation | EPhysicsLayerDefs.CharCollide | EPhysicsLayerDefs.VehicleComplex;
+		int deck = mask & (EPhysicsLayerDefs.FireGeometry | EPhysicsLayerDefs.ViewGeometry);
+		if ((mask & solid) != 0)
+			deck = deck | EPhysicsLayerDefs.CharCollide;
+
+		return deck;
 	}
 
 	//------------------------------------------------------------------------------------------------
