@@ -133,6 +133,18 @@ GenericEntity {
     }
    }
    additionalActions {
+    SST_TrailerRefundAction "{18EBA2DFFB38113E}" {
+     ParentContextList {
+      "coupling"
+     }
+     UIInfo SCR_ActionUIInfo "{93A22F50689C1136}" : "{04CF2089F45CCD59}Prefabs/Vehicles/Core/Configs/Actions/ActionUIInfo/ActionUIInfo_Decommission.conf" {
+     }
+     Duration 1.5
+     "Sort Priority" 30
+     m_bLoopAction 0
+     m_bLowerWeaponOnUse 1
+     m_eShownInVehicleState NOT_IN_VEHICLE
+    }
     SST_TrailerCouplingAction "{99A026D61C0BDD2A}" {
      ParentContextList {
       "coupling"

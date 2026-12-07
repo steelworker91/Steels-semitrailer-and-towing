@@ -1,0 +1,450 @@
+AudioClass {
+ signals {
+  SignalClass "32781" {
+   id 32781
+   name "Signal Occlusion"
+   tl -100.991 -395.237
+   res "{D4A1555B02A77EDA}Sounds/_SharedData/Signals/Vehicles/Vehicles_Occlusion_OutsideVehicleSource.sig"
+   inputsport {
+    45 55 103 111
+   }
+   outputsport {
+    74
+   }
+   inputvalues {
+    0 0 0 0
+   }
+   inputvaluesmin {
+    0 0 0 0
+   }
+   inputvaluesmax {
+    1 1 10000 1
+   }
+  }
+  SignalClass "33805" {
+   id 33805
+   name "Signal Trigger"
+   tl 139.692 -132.556
+   res "{6A92ECFA84F929B3}Sounds/_SharedData/Signals/OneSignal/HornState.sig"
+   inputsport {
+    1
+   }
+   outputsport {
+    2
+   }
+   inputvalues {
+    1
+   }
+   inputvaluesmin {
+    0
+   }
+   inputvaluesmax {
+    1
+   }
+  }
+  SignalClass "34829" {
+   id 34829
+   name "Signal Reverb"
+   tl 375 35
+   res "{76CBB40EF7F227B6}Sounds/_SharedData/Signals/Reverb/Reverb_Base.sig"
+   inputsport {
+    1 35 112
+   }
+   outputsport {
+    39 105 107 106 110
+   }
+   inputvalues {
+    40 0 0
+   }
+   inputvaluesmin {
+    0 0 0
+   }
+   inputvaluesmax {
+    100 1 16000
+   }
+  }
+ }
+ sounds {
+  SoundClass "30729" {
+   id 30729
+   name "SOUND_VEHICLE_HORN_LP"
+   version 5
+   tl 139 -50.75
+   ctl 0 -21
+   ins {
+    ConnectionsClass "con:0" {
+     id 0
+     links {
+      ConnectionClass "33805:2" {
+       id 33805
+       port 2
+      }
+     }
+    }
+    ConnectionsClass "con:64" {
+     id 64
+     links {
+      ConnectionClass "35858:65" {
+       id 35858
+       port 65
+      }
+     }
+    }
+   }
+   pi {
+    1 0
+   }
+   outState 31755
+   outStatePort 17415
+   delayTime 250
+   transformation Offset
+   offsetName "Horn"
+  }
+ }
+ mixers {
+  MixerClass "31755" {
+   id 31755
+   name "OutputState"
+   version 4
+   tl 625.888 -48
+   res "{B764D803219C775E}Sounds/FinalMix.afm"
+   ins {
+    ConnectionsClass "con:17415" {
+     id 17415
+     links {
+      ConnectionClass "30729:65" {
+       id 30729
+       port 65
+      }
+     }
+    }
+    ConnectionsClass "con:197639" {
+     id 197639
+     links {
+      ConnectionClass "39965:65" {
+       id 39965
+       port 65
+      }
+     }
+    }
+    ConnectionsClass "con:300039" {
+     id 300039
+     links {
+      ConnectionClass "40989:65" {
+       id 40989
+       port 65
+      }
+     }
+    }
+    ConnectionsClass "con:301063" {
+     id 301063
+     links {
+      ConnectionClass "43037:65" {
+       id 43037
+       port 65
+      }
+     }
+    }
+    ConnectionsClass "con:302087" {
+     id 302087
+     links {
+      ConnectionClass "42013:65" {
+       id 42013
+       port 65
+      }
+     }
+    }
+   }
+   pi {
+    239075392 0
+   }
+   inputs {
+    "WPN_Handling" "WPN_Shots" "WPN_Explosions" "WNP_BulletHits" "CHAR" "ENV_AMB_2D" "VEH_Animations" "Impacts" "Dialog" "ENV_Doors" "VEH_Engine" "VEH_Tires" "VON" "SFX" "SFX_Reverb_OBSOLETE" "VON_Reverb_Small" "Dialog_Reverb" "Impacts_EXT" "ENV_AMB_3D" "WPN_SonicCracks" "CHAR_Gear" "PA" "SFX_Reverb_Exterior" "ENV_AMB_3D_Reverb_Exterior" "SFX_Direct" "SFX_Reverb_Small" "SFX_Reverb_Medium" "SFX_Reverb_Large" "WPN_Shots_Player" "Dialog_Reverb_Small" "Dialog_Reverb_Medium" "Dialog_Reverb_Large" "WPN_TravelingProjectile" "Dialog_Delay_Exterior" "SFX_Reverb_InCabin" "VON_Reverb_Medium" "VON_Reverb_Large"
+   }
+  }
+ }
+ shaders {
+  ShaderClass "35858" {
+   id 35858
+   name "Shader Horn"
+   version 5
+   tl -104.455 -50
+   ins {
+    ConnectionsClass "con:0" {
+     id 0
+     links {
+      ConnectionClass "38940:65" {
+       id 38940
+       port 65
+      }
+     }
+    }
+    ConnectionsClass "con:1" {
+     id 1
+     links {
+      ConnectionClass "36883:65" {
+       id 36883
+       port 65
+      }
+     }
+    }
+    ConnectionsClass "con:2" {
+     id 2
+     links {
+      ConnectionClass "37909:65" {
+       id 37909
+       port 65
+      }
+     }
+    }
+    ConnectionsClass "con:64" {
+     id 64
+     links {
+      ConnectionClass "15364:65" {
+       id 15364
+       port 65
+      }
+     }
+    }
+   }
+   pi {
+    7 0
+   }
+   ITD 0
+  }
+ }
+ amplitudes {
+  AmplitudeClass "36883" : "{BA1F5E72DA797274}Sounds/_SharedData/Configs/Amplitude/_SharedData/Amplitude_-30LUFS_to_-25LUFS.conf" {
+   id 36883
+   version 5
+   tl -101.075 -469.891
+   parent "{BA1F5E72DA797274}Sounds/_SharedData/Configs/Amplitude/_SharedData/Amplitude_-30LUFS_to_-25LUFS.conf"
+  }
+ }
+ frequency {
+  FrequencyClass "37909" : "{0005FE42A6D80399}Sounds/_SharedData/Configs/Frequency/_SharedData/Frequency_DynamicUpdate.conf" {
+   id 37909
+   version 5
+   tl -102.645 -151.587
+   parent "{0005FE42A6D80399}Sounds/_SharedData/Configs/Frequency/_SharedData/Frequency_DynamicUpdate.conf"
+   ins {
+    ConnectionsClass "con:4" {
+     id 4
+     links {
+      ConnectionClass "32781:74" {
+       id 32781
+       port 74
+      }
+     }
+    }
+   }
+   pi {
+    16 0
+   }
+   pu {
+    16 0
+   }
+  }
+ }
+ banks_local {
+  BankLocalClass "15364" {
+   id 15364
+   name "Horn"
+   version 7
+   tl -352.917 -48.636
+   Volume -2
+   "Loop count" 255
+   "Loop begin" 19200
+   "Loop length" 19495
+   "Infinite loop" 1
+   "Terminate Loop" 0
+   Samples {
+    AudioBankSampleClass Sample {
+     Filename "{8A6FE50DB45F4325}Sounds/Vehicles/SST_Ural9500/Samples/SST_Ural9500_Horn.wav"
+    }
+   }
+  }
+ }
+ spatialities {
+  SpatialityClass "38940" {
+   id 38940
+   name "Spatiality"
+   version 5
+   tl -100.325 -546.141
+   spatialFactor 1
+  }
+ }
+ auxOuts {
+  AuxOutClass "39965" {
+   id 39965
+   name "AuxOut Reverb EXT"
+   version 5
+   tl 375.87 236.15
+   ins {
+    ConnectionsClass "con:0" {
+     id 0
+     links {
+      ConnectionClass "30729:5" {
+       id 30729
+       port 5
+      }
+     }
+    }
+    ConnectionsClass "con:1" {
+     id 1
+     links {
+      ConnectionClass "34829:105" {
+       id 34829
+       port 105
+      }
+     }
+    }
+   }
+   pi {
+    3 0
+   }
+   pu {
+    2 0
+   }
+   OSPort 197639
+  }
+  AuxOutClass "40989" {
+   id 40989
+   name "AuxOut Reverb INT Small"
+   version 5
+   tl 374.56 337.573
+   ins {
+    ConnectionsClass "con:0" {
+     id 0
+     links {
+      ConnectionClass "30729:5" {
+       id 30729
+       port 5
+      }
+     }
+    }
+    ConnectionsClass "con:1" {
+     id 1
+     links {
+      ConnectionClass "34829:107" {
+       id 34829
+       port 107
+      }
+     }
+    }
+    ConnectionsClass "con:2" {
+     id 2
+     links {
+      ConnectionClass "34829:39" {
+       id 34829
+       port 39
+      }
+     }
+    }
+   }
+   pi {
+    7 0
+   }
+   pu {
+    6 0
+   }
+   OSPort 300039
+  }
+  AuxOutClass "42013" {
+   id 42013
+   name "AuxOut Reverb INT Large"
+   version 5
+   tl 374.56 593.573
+   ins {
+    ConnectionsClass "con:0" {
+     id 0
+     links {
+      ConnectionClass "30729:5" {
+       id 30729
+       port 5
+      }
+     }
+    }
+    ConnectionsClass "con:1" {
+     id 1
+     links {
+      ConnectionClass "34829:110" {
+       id 34829
+       port 110
+      }
+     }
+    }
+    ConnectionsClass "con:2" {
+     id 2
+     links {
+      ConnectionClass "34829:39" {
+       id 34829
+       port 39
+      }
+     }
+    }
+   }
+   pi {
+    7 0
+   }
+   pu {
+    6 0
+   }
+   OSPort 302087
+  }
+  AuxOutClass "43037" {
+   id 43037
+   name "AuxOut Reverb INT Medium"
+   version 5
+   tl 374.56 465.573
+   ins {
+    ConnectionsClass "con:0" {
+     id 0
+     links {
+      ConnectionClass "30729:5" {
+       id 30729
+       port 5
+      }
+     }
+    }
+    ConnectionsClass "con:1" {
+     id 1
+     links {
+      ConnectionClass "34829:106" {
+       id 34829
+       port 106
+      }
+     }
+    }
+    ConnectionsClass "con:2" {
+     id 2
+     links {
+      ConnectionClass "34829:39" {
+       id 34829
+       port 39
+      }
+     }
+    }
+   }
+   pi {
+    7 0
+   }
+   pu {
+    6 0
+   }
+   OSPort 301063
+  }
+ }
+ groups {
+  GroupClass "29699" {
+   id 29699
+   name "Sounds/Vehicles/_SharedData/Vehicles_Horn_Template.acp"
+   children {
+    30729 31755 32781 33805 34829 35858 36883 37909 38940 39965 40989 42013 43037
+   }
+   parent -1
+   Color 1 0.502 0 0.1
+  }
+ }
+ version 2
+}
