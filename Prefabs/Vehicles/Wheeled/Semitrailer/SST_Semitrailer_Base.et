@@ -226,6 +226,7 @@ GenericEntity {
     Name "Flatbed Trailer"
     Icon "{7877F2AE488CEDE5}UI/Textures/Editor/SST_Icon_Flatbed.edds"
     Description "Flatbed semitrailer. Back a tractor under the kingpin to couple it, uncouple it at the front left of the trailer."
+    m_Image "{41AA0CF09B98D018}UI/Textures/EditorPreviews/Vehicles/Wheeled/Semitrailer/us_flatbed_green.edds"
     m_aAuthoredLabels {
      CONTENT_MODDED TRAIT_STEELS_TRUCKS
     }

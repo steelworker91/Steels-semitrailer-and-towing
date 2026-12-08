@@ -11,6 +11,9 @@ class SST_FrontAxleComponentClass : SST_SemiTractorComponentClass
 
 class SST_FrontAxleComponent : SST_SemiTractorComponent
 {
+	protected static const int EJECT_WAIT_MS = 500;	// time for the people on the platform to get off
+	protected static const int EJECT_TRIES = 6;
+
 	//------------------------------------------------------------------------------------------------
 	//! Only the platform of this trailer goes on the front unit
 	override bool CanTow(IEntity trailer)
@@ -36,10 +39,30 @@ class SST_FrontAxleComponent : SST_SemiTractorComponent
 			{
 				m_TrailerId = RplId.Invalid();
 				ClearTrailer();
-				RplComponent.DeleteRplEntity(trailer, false);
+				DeletePlatform(trailer, 0);
 			}
 		}
 
 		super.OnDelete(owner);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! Who sits on the platform is its child and would be deleted with it: off with them first, on the
+	//! spot, and the platform goes a moment later. Static, the front unit is already gone by then.
+	protected static void DeletePlatform(IEntity platform, int tries)
+	{
+		if (!platform || platform.IsDeleted())
+			return;
+
+		SCR_BaseCompartmentManagerComponent seats = SCR_BaseCompartmentManagerComponent.Cast(platform.FindComponent(SCR_BaseCompartmentManagerComponent));
+		if (seats && seats.GetOccupantCount() > 0 && tries < EJECT_TRIES)
+		{
+			bool allOut;
+			seats.EjectRandomOccupants(1, false, allOut, true);
+			GetGame().GetCallqueue().CallLater(SST_FrontAxleComponent.DeletePlatform, EJECT_WAIT_MS, false, platform, tries + 1);
+			return;
+		}
+
+		RplComponent.DeleteRplEntity(platform, false);
 	}
 }

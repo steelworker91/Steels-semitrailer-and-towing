@@ -103,6 +103,17 @@ class SST_SemiTrailerComponent : ScriptComponent
 	[RplProp(onRplName: "OnParkChanged")]
 	protected vector m_vParkAng;
 
+	// Let go of in the air (game master): it falls from there to the parked pose. Every machine works out
+	// where it is from the server clock, so all show the same fall, also one that joins during it.
+	[RplProp(onRplName: "OnParkChanged")]
+	protected float m_fFallTime;			// how long the fall takes [s], 0 = not falling
+	[RplProp(onRplName: "OnParkChanged")]
+	protected WorldTimestamp m_FallStart;
+	[RplProp(onRplName: "OnParkChanged")]
+	protected vector m_vFallPos;
+	[RplProp(onRplName: "OnParkChanged")]
+	protected vector m_vFallAng;
+
 	// cargo put (back) on the trailer at runtime, e.g. a C-130 load taken off the aircraft
 	[RplProp(onRplName: "OnLoadedCargoChanged")]
 	protected RplId m_LoadedCargoId;
@@ -162,6 +173,9 @@ class SST_SemiTrailerComponent : ScriptComponent
 	protected SCR_FactionAffiliationComponent m_HeadFaction;	// the vehicle at the front of the train, we follow its faction
 
 	static const float NO_GROUND = -1000000;
+	protected static const float FALL_MIN = 0.3;		// higher above its parked pose it falls, lower it is set down [m]
+	protected static const float FALL_SEARCH = 3000;	// how far down the ground is looked for when it is high up [m]
+	protected static const float GRAVITY = 9.81;
 
 	//------------------------------------------------------------------------------------------------
 	override void OnPostInit(IEntity owner)
@@ -246,6 +260,7 @@ class SST_SemiTrailerComponent : ScriptComponent
 		SetTractor(tractor);
 		m_BlockedTractor = null;
 		m_bParked = false;
+		m_fFallTime = 0;
 		Replication.BumpMe();
 		UpdateFaction();
 	}
@@ -352,7 +367,7 @@ class SST_SemiTrailerComponent : ScriptComponent
 	//! Server: put it down again when someone (game master) moved it
 	protected void CheckParked()
 	{
-		if (m_Tractor || !m_bParked)
+		if (m_Tractor || !m_bParked || m_fFallTime > 0)
 			return;
 
 		IEntity owner = GetOwner();
@@ -381,8 +396,24 @@ class SST_SemiTrailerComponent : ScriptComponent
 		if (!GetParkedPose(owner, mat))
 			owner.GetWorldTransform(mat);
 
-		owner.SetWorldTransform(mat);
-		owner.Update();
+		vector current[4];
+		owner.GetWorldTransform(current);
+		float drop = current[3][1] - mat[3][1];
+		ChimeraWorld world = GetGame().GetWorld();
+		if (drop > FALL_MIN && world)
+		{
+			// free fall: drop = g t^2 / 2
+			m_fFallTime = Math.Sqrt(2 * drop / GRAVITY);
+			m_FallStart = world.GetServerTimestamp();
+			m_vFallPos = current[3];
+			m_vFallAng = GetAngles(current);
+		}
+		else
+		{
+			m_fFallTime = 0;
+			owner.SetWorldTransform(mat);
+			owner.Update();
+		}
 
 		m_vParkPos = mat[3];
 		m_vParkAng = GetAngles(mat);
@@ -392,6 +423,79 @@ class SST_SemiTrailerComponent : ScriptComponent
 		m_fIdle = 0;
 		EnsurePhysics();
 		Replication.BumpMe();
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! Falling to the parked pose (every machine, from the server clock). True while it falls.
+	//! It turns from where it was let go of to its parked pose on the way down.
+	protected bool UpdateFall(IEntity owner)
+	{
+		if (m_fFallTime <= 0)
+			return false;
+
+		float t = m_fFallTime;
+		ChimeraWorld world = GetGame().GetWorld();
+		if (world)
+			t = world.GetServerTimestamp().DiffSeconds(m_FallStart);
+
+		vector rot[3];
+		vector mat[4];
+		if (t >= m_fFallTime)
+		{
+			// down
+			m_fFallTime = 0;
+			Math3D.AnglesToMatrix(m_vParkAng, rot);
+			mat[0] = rot[0];
+			mat[1] = rot[1];
+			mat[2] = rot[2];
+			mat[3] = m_vParkPos;
+			owner.SetWorldTransform(mat);
+			owner.Update();
+			m_fIdle = 0;
+			return false;
+		}
+
+		// distance fallen grows with the square of the time
+		float frac = 0;
+		if (t > 0)
+			frac = (t / m_fFallTime) * (t / m_fFallTime);
+
+		float qFrom[4];
+		float qTo[4];
+		float q[4];
+		Math3D.AnglesToMatrix(m_vFallAng, rot);
+		Math3D.MatrixToQuat(rot, qFrom);
+		Math3D.AnglesToMatrix(m_vParkAng, rot);
+		Math3D.MatrixToQuat(rot, qTo);
+
+		// the short way round
+		if (qFrom[0] * qTo[0] + qFrom[1] * qTo[1] + qFrom[2] * qTo[2] + qFrom[3] * qTo[3] < 0)
+		{
+			for (int i = 0; i < 4; i++)
+			{
+				qTo[i] = -qTo[i];
+			}
+		}
+
+		Math3D.QuatLerp(q, qFrom, qTo, frac);
+		float len = Math.Sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
+		if (len > 0)
+		{
+			for (int k = 0; k < 4; k++)
+			{
+				q[k] = q[k] / len;
+			}
+		}
+
+		Math3D.QuatToMatrix(q, rot);
+		mat[0] = rot[0];
+		mat[1] = rot[1];
+		mat[2] = rot[2];
+		mat[3] = m_vFallPos + (m_vParkPos - m_vFallPos) * frac;
+		owner.SetWorldTransform(mat);
+		owner.Update();
+		m_fIdle = 0;
+		return true;
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -492,9 +596,21 @@ class SST_SemiTrailerComponent : ScriptComponent
 	//------------------------------------------------------------------------------------------------
 	protected float GroundY(IEntity owner, vector pos, float nearY)
 	{
+		float y = TraceGround(owner, pos, nearY + 4, nearY - 6);
+
+		// let go of high up (game master): it falls down to there
+		if (y <= NO_GROUND)
+			y = TraceGround(owner, pos, nearY - 6, nearY - FALL_SEARCH);
+
+		return y;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected float TraceGround(IEntity owner, vector pos, float fromY, float toY)
+	{
 		TraceParam param = new TraceParam();
-		param.Start = Vector(pos[0], nearY + 4, pos[2]);
-		param.End = Vector(pos[0], nearY - 6, pos[2]);
+		param.Start = Vector(pos[0], fromY, pos[2]);
+		param.End = Vector(pos[0], toY, pos[2]);
 		param.Flags = TraceFlags.WORLD | TraceFlags.ENTS;
 		param.LayerMask = EPhysicsLayerDefs.VehicleCast;
 
@@ -1011,8 +1127,10 @@ class SST_SemiTrailerComponent : ScriptComponent
 			if (!m_bLayersInit)
 				EnsurePhysics();
 
+			bool falling = m_bParked && UpdateFall(owner);
+
 			// clients take the parked pose from the server
-			if (m_bParked && !Replication.IsServer() && (m_bApplyPark || vector.DistanceSq(owner.GetOrigin(), m_vParkPos) > 0.0001))
+			if (!falling && m_bParked && !Replication.IsServer() && (m_bApplyPark || vector.DistanceSq(owner.GetOrigin(), m_vParkPos) > 0.0001))
 			{
 				m_bApplyPark = false;
 				vector rot[3];
@@ -1272,6 +1390,7 @@ class SST_SemiTrailerComponent : ScriptComponent
 
 	//------------------------------------------------------------------------------------------------
 	vector GetCargoCenter() { return m_vCargoCenter; }
+	vector GetCargoSize() { return m_vCargoSize; }
 
 	//------------------------------------------------------------------------------------------------
 	//! Can this entity go on the deck: it has the cargo component of this trailer and the deck is free
