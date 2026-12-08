@@ -5,6 +5,10 @@
 //
 // How full of supplies the box is gets replicated, so a client sees in the inventory right away whether
 // an item still fits.
+//
+// A box with vanilla supply crates in slots (encapsulator, like the M151A2 or the UAZ) only knows its room
+// once the crates have registered, and loses room when a crate is destroyed, so the room is read from the
+// container every time instead of being kept.
 
 class SST_SupplyCargoStorageComponentClass : SCR_UniversalInventoryStorageComponentClass
 {
@@ -68,11 +72,11 @@ modded class SST_SemiTrailerComponent
 	[RplProp()]
 	protected float m_fSST_SupplyFill;
 
-	protected float m_fSST_SupplyRoom = -1;		// most supplies the box takes, looked up on every machine
+	protected SCR_ResourceContainer m_SST_RoomContainer;	// supplies container of the box, looked up on every machine
+	protected bool m_bSST_NoRoom;							// no box or no resources: nothing to look up
 
 	// server only
 	protected SCR_ResourceContainer m_SST_SupplyContainer;
-	protected float m_fSST_SupplyMax;
 
 	//------------------------------------------------------------------------------------------------
 	override void OnPostInit(IEntity owner)
@@ -104,25 +108,22 @@ modded class SST_SemiTrailerComponent
 	}
 
 	//------------------------------------------------------------------------------------------------
-	//! Most supplies the box takes, 0 without a box
+	//! Most supplies the box takes right now, 0 without a box
 	protected float SST_GetSupplyRoom()
 	{
-		if (m_fSST_SupplyRoom >= 0)
-			return m_fSST_SupplyRoom;
+		if (!m_SST_RoomContainer && !m_bSST_NoRoom)
+		{
+			SCR_ResourceComponent resources = SCR_ResourceComponent.Cast(GetOwner().FindComponent(SCR_ResourceComponent));
+			if (!resources || !GetOwner().FindComponent(SST_SupplyCargoStorageComponent))
+				m_bSST_NoRoom = true;
+			else
+				m_SST_RoomContainer = resources.GetContainer(EResourceType.SUPPLIES);	// may still be missing early on, asked again
+		}
 
-		m_fSST_SupplyRoom = 0;
-		if (!GetOwner().FindComponent(SST_SupplyCargoStorageComponent))
+		if (!m_SST_RoomContainer)
 			return 0;
 
-		SCR_ResourceComponent resources = SCR_ResourceComponent.Cast(GetOwner().FindComponent(SCR_ResourceComponent));
-		if (!resources)
-			return 0;
-
-		SCR_ResourceContainer container = resources.GetContainer(EResourceType.SUPPLIES);
-		if (container)
-			m_fSST_SupplyRoom = container.GetMaxResourceValue();
-
-		return m_fSST_SupplyRoom;
+		return m_SST_RoomContainer.GetMaxResourceValue();
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -148,7 +149,6 @@ modded class SST_SemiTrailerComponent
 		if (!m_SST_SupplyContainer)
 			return;
 
-		m_fSST_SupplyMax = m_SST_SupplyContainer.GetMaxResourceValue();
 		m_SST_SupplyContainer.GetOnResourcesChanged().Insert(SST_OnSuppliesChanged);
 
 		// supplies may already be there (save loaded)
@@ -158,9 +158,11 @@ modded class SST_SemiTrailerComponent
 	//------------------------------------------------------------------------------------------------
 	protected void SST_OnSuppliesChanged()
 	{
+		// the max moves when crates in slots register or get destroyed
+		float max = m_SST_SupplyContainer.GetMaxResourceValue();
 		float fill = 0;
-		if (m_fSST_SupplyMax > 0)
-			fill = Math.Clamp(m_SST_SupplyContainer.GetResourceValue() / m_fSST_SupplyMax, 0, 1);
+		if (max > 0)
+			fill = Math.Clamp(m_SST_SupplyContainer.GetResourceValue() / max, 0, 1);
 
 		if (fill == m_fSST_SupplyFill)
 			return;

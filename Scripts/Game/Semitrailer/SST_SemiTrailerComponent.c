@@ -158,6 +158,9 @@ class SST_SemiTrailerComponent : ScriptComponent
 	protected static IEntity s_TraceTowed;
 	protected static ref array<SST_SemiTrailerComponent> s_aTrailers = {};
 
+	protected SCR_FactionAffiliationComponent m_Faction;
+	protected SCR_FactionAffiliationComponent m_HeadFaction;	// the vehicle at the front of the train, we follow its faction
+
 	static const float NO_GROUND = -1000000;
 
 	//------------------------------------------------------------------------------------------------
@@ -190,6 +193,9 @@ class SST_SemiTrailerComponent : ScriptComponent
 			// placed on its own (editor) -> put it down, a tractor that spawned it couples it before that
 			GetGame().GetCallqueue().CallLater(ParkIfFree, 500, false);
 			GetGame().GetCallqueue().CallLater(CheckParked, 1000, true);
+
+			// after the faction component has set its default
+			GetGame().GetCallqueue().CallLater(UpdateFaction, 0, false, 0);
 		}
 	}
 
@@ -203,7 +209,11 @@ class SST_SemiTrailerComponent : ScriptComponent
 			GetGame().GetCallqueue().Remove(FreezeCargo);
 			GetGame().GetCallqueue().Remove(ParkIfFree);
 			GetGame().GetCallqueue().Remove(CheckParked);
+			GetGame().GetCallqueue().Remove(UpdateFaction);
 		}
+
+		if (m_HeadFaction)
+			m_HeadFaction.GetOnFactionChanged().Remove(OnHeadFactionChanged);
 
 		if (m_bSlotsWatched)
 			WatchSlots(owner, false);
@@ -237,6 +247,7 @@ class SST_SemiTrailerComponent : ScriptComponent
 		m_BlockedTractor = null;
 		m_bParked = false;
 		Replication.BumpMe();
+		UpdateFaction();
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -249,6 +260,60 @@ class SST_SemiTrailerComponent : ScriptComponent
 		// don't lock again while the tractor is still under the trailer
 		m_BlockedTractor = tractor;
 		Park();
+		UpdateFaction();
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! Server. The trailer belongs to whoever drives the train, the way a vanilla vehicle takes the
+	//! faction of its occupants and has none while it is empty (SCR_VehicleFactionAffiliationComponent).
+	//! Vanilla only lets the own side use supplies that have a faction
+	//! (SCR_ResourceComponent.CanBeUsedByCharacter), so the supplies of a stolen trailer go to the
+	//! side that stole it. The refund of the decommission takes the default faction and stays as it is.
+	void UpdateFaction(int depth = 0)
+	{
+		if (!Replication.IsServer() || depth >= SST_SemiTractorComponent.MAX_CHAIN)
+			return;
+
+		IEntity owner = GetOwner();
+		if (!m_Faction)
+			m_Faction = SCR_FactionAffiliationComponent.Cast(owner.FindComponent(SCR_FactionAffiliationComponent));
+
+		// the vehicle at the front changes its faction with a new driver
+		SCR_FactionAffiliationComponent head = null;
+		if (m_Tractor)
+			head = SCR_FactionAffiliationComponent.Cast(SST_SemiTractorComponent.GetChainHead(owner).FindComponent(SCR_FactionAffiliationComponent));
+
+		if (head != m_HeadFaction)
+		{
+			if (m_HeadFaction)
+				m_HeadFaction.GetOnFactionChanged().Remove(OnHeadFactionChanged);
+
+			m_HeadFaction = head;
+			if (head)
+				head.GetOnFactionChanged().Insert(OnHeadFactionChanged);
+		}
+
+		Faction faction = null;
+		if (head)
+			faction = head.GetAffiliatedFaction();
+
+		if (m_Faction && m_Faction.GetAffiliatedFaction() != faction)
+			m_Faction.SetAffiliatedFaction(faction);
+
+		// the trailers behind us follow the same vehicle
+		IEntity towed = GetTowedTrailer();
+		if (!towed)
+			return;
+
+		SST_SemiTrailerComponent next = SST_SemiTrailerComponent.Cast(towed.FindComponent(SST_SemiTrailerComponent));
+		if (next && next != this)
+			next.UpdateFaction(depth + 1);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected void OnHeadFactionChanged(FactionAffiliationComponent owner, Faction previousFaction, Faction newFaction)
+	{
+		UpdateFaction();
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -556,6 +621,44 @@ class SST_SemiTrailerComponent : ScriptComponent
 			return m_fWheelRadius;
 
 		return sum / count;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! Shot tyres of this trailer and the ones it tows: rolling drag times the mass on that wheel
+	//! [kg], summed per side (left: x < 0). The tractor turns that into drag on its own wheels.
+	void GetTrainTyreDrag(inout float left, inout float right, int depth = 0)
+	{
+		if (depth >= SST_SemiTractorComponent.MAX_CHAIN)
+			return;
+
+		int count = GetWheelCount();
+		if (count > 0)
+		{
+			// the axles carry their share, the rest is on the kingpin
+			float wheelMass = GetMass() * m_fAxleShare / count;
+			for (int i = 0; i < count; i++)
+			{
+				if (!m_aWheels.IsIndexValid(i) || !m_aWheels[i])
+					continue;
+
+				float drag = m_aWheels[i].GetRollingDrag();
+				if (drag <= 0)
+					continue;
+
+				if (m_aWheelPos[i][0] < 0)
+					left += drag * wheelMass;
+				else
+					right += drag * wheelMass;
+			}
+		}
+
+		IEntity towed = GetTowedTrailer();
+		if (!towed)
+			return;
+
+		SST_SemiTrailerComponent next = SST_SemiTrailerComponent.Cast(towed.FindComponent(SST_SemiTrailerComponent));
+		if (next && next != this)
+			next.GetTrainTyreDrag(left, right, depth + 1);
 	}
 
 	//------------------------------------------------------------------------------------------------

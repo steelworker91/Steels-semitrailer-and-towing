@@ -144,6 +144,45 @@ class SST_TrailerDamageManagerComponent : SCR_DamageManagerComponent
 	}
 
 	//------------------------------------------------------------------------------------------------
+	//! The wheels are no hit zones of the trailer: vanilla wheels hang under the damage manager of their
+	//! vehicle (server log: a trailer wheel has no parent hit zone container, not even in a
+	//! RegisteringComponentSlotInfo), so the full heal of the game master "Heal" left shot tyres as they
+	//! were. It heals them with the trailer now. A trailer tyre never gets destroyed for good while the
+	//! trailer lives, see SST_TrailerWheelComponent.SHREDDED_HEALTH.
+	override bool CanBeHealed(bool ignoreHealingDOT = true)
+	{
+		return super.CanBeHealed(ignoreHealingDOT) || HasDamagedWheels();
+	}
+
+	//------------------------------------------------------------------------------------------------
+	override void FullHeal(bool ignoreHealingDOT = true)
+	{
+		super.FullHeal(ignoreHealingDOT);
+
+		if (Replication.IsServer())
+			RepairWheels();
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected bool HasDamagedWheels()
+	{
+		IEntity child = GetOwner().GetChildren();
+		while (child)
+		{
+			if (child.FindComponent(SST_TrailerWheelComponent))
+			{
+				SCR_DamageManagerComponent wheelDamage = SCR_DamageManagerComponent.GetDamageManager(child);
+				if (wheelDamage && wheelDamage.GetDefaultHitZone() && wheelDamage.GetDefaultHitZone().GetDamageState() != EDamageState.UNDAMAGED)
+					return true;
+			}
+
+			child = child.GetSibling();
+		}
+
+		return false;
+	}
+
+	//------------------------------------------------------------------------------------------------
 	protected void RepairWheels()
 	{
 		IEntity child = GetOwner().GetChildren();
