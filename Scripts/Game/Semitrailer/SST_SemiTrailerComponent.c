@@ -103,6 +103,17 @@ class SST_SemiTrailerComponent : ScriptComponent
 	[RplProp(onRplName: "OnParkChanged")]
 	protected vector m_vParkAng;
 
+	// Let go of in the air (game master): it falls from there to the parked pose. Every machine works out
+	// where it is from the server clock, so all show the same fall, also one that joins during it.
+	[RplProp(onRplName: "OnParkChanged")]
+	protected float m_fFallTime;			// how long the fall takes [s], 0 = not falling
+	[RplProp(onRplName: "OnParkChanged")]
+	protected WorldTimestamp m_FallStart;
+	[RplProp(onRplName: "OnParkChanged")]
+	protected vector m_vFallPos;
+	[RplProp(onRplName: "OnParkChanged")]
+	protected vector m_vFallAng;
+
 	// cargo put (back) on the trailer at runtime, e.g. a C-130 load taken off the aircraft
 	[RplProp(onRplName: "OnLoadedCargoChanged")]
 	protected RplId m_LoadedCargoId;
@@ -126,6 +137,9 @@ class SST_SemiTrailerComponent : ScriptComponent
 	protected bool m_bLayersInit;
 	protected bool m_bNoVehicles;		// coupled, on the driver's machine (SST_SemiTractorComponent.Tow)
 	protected ref array<int> m_aGeomMasks = {};
+	protected ref array<int> m_aNoVehicleGeoms = {};	// indices of m_sNoVehicleGeoms
+	protected bool m_bSolidWreck;		// destroyed and nothing under it: m_sNoVehicleGeoms collide with vehicles again
+	protected bool m_bVehicleFound;
 	protected int m_iCargoGeom = -1;
 
 	protected bool m_bWheelsFound;
@@ -155,7 +169,13 @@ class SST_SemiTrailerComponent : ScriptComponent
 	protected static IEntity s_TraceTowed;
 	protected static ref array<SST_SemiTrailerComponent> s_aTrailers = {};
 
+	protected SCR_FactionAffiliationComponent m_Faction;
+	protected SCR_FactionAffiliationComponent m_HeadFaction;	// the vehicle at the front of the train, we follow its faction
+
 	static const float NO_GROUND = -1000000;
+	protected static const float FALL_MIN = 0.3;		// higher above its parked pose it falls, lower it is set down [m]
+	protected static const float FALL_SEARCH = 3000;	// how far down the ground is looked for when it is high up [m]
+	protected static const float GRAVITY = 9.81;
 
 	//------------------------------------------------------------------------------------------------
 	override void OnPostInit(IEntity owner)
@@ -180,12 +200,16 @@ class SST_SemiTrailerComponent : ScriptComponent
 		SetEventMask(owner, EntityEvent.FRAME);
 		GetGame().GetCallqueue().CallLater(FreezeCargo, 0, false);
 		GetGame().GetCallqueue().CallLater(UpdateCargo, 500, true);
+		GetGame().GetCallqueue().CallLater(UpdateWreckCollision, 1000, true);
 
 		if (Replication.IsServer())
 		{
 			// placed on its own (editor) -> put it down, a tractor that spawned it couples it before that
 			GetGame().GetCallqueue().CallLater(ParkIfFree, 500, false);
 			GetGame().GetCallqueue().CallLater(CheckParked, 1000, true);
+
+			// after the faction component has set its default
+			GetGame().GetCallqueue().CallLater(UpdateFaction, 0, false, 0);
 		}
 	}
 
@@ -195,10 +219,15 @@ class SST_SemiTrailerComponent : ScriptComponent
 		if (GetGame() && GetGame().GetCallqueue())
 		{
 			GetGame().GetCallqueue().Remove(UpdateCargo);
+			GetGame().GetCallqueue().Remove(UpdateWreckCollision);
 			GetGame().GetCallqueue().Remove(FreezeCargo);
 			GetGame().GetCallqueue().Remove(ParkIfFree);
 			GetGame().GetCallqueue().Remove(CheckParked);
+			GetGame().GetCallqueue().Remove(UpdateFaction);
 		}
+
+		if (m_HeadFaction)
+			m_HeadFaction.GetOnFactionChanged().Remove(OnHeadFactionChanged);
 
 		if (m_bSlotsWatched)
 			WatchSlots(owner, false);
@@ -231,7 +260,9 @@ class SST_SemiTrailerComponent : ScriptComponent
 		SetTractor(tractor);
 		m_BlockedTractor = null;
 		m_bParked = false;
+		m_fFallTime = 0;
 		Replication.BumpMe();
+		UpdateFaction();
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -244,6 +275,60 @@ class SST_SemiTrailerComponent : ScriptComponent
 		// don't lock again while the tractor is still under the trailer
 		m_BlockedTractor = tractor;
 		Park();
+		UpdateFaction();
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! Server. The trailer belongs to whoever drives the train, the way a vanilla vehicle takes the
+	//! faction of its occupants and has none while it is empty (SCR_VehicleFactionAffiliationComponent).
+	//! Vanilla only lets the own side use supplies that have a faction
+	//! (SCR_ResourceComponent.CanBeUsedByCharacter), so the supplies of a stolen trailer go to the
+	//! side that stole it. The refund of the decommission takes the default faction and stays as it is.
+	void UpdateFaction(int depth = 0)
+	{
+		if (!Replication.IsServer() || depth >= SST_SemiTractorComponent.MAX_CHAIN)
+			return;
+
+		IEntity owner = GetOwner();
+		if (!m_Faction)
+			m_Faction = SCR_FactionAffiliationComponent.Cast(owner.FindComponent(SCR_FactionAffiliationComponent));
+
+		// the vehicle at the front changes its faction with a new driver
+		SCR_FactionAffiliationComponent head = null;
+		if (m_Tractor)
+			head = SCR_FactionAffiliationComponent.Cast(SST_SemiTractorComponent.GetChainHead(owner).FindComponent(SCR_FactionAffiliationComponent));
+
+		if (head != m_HeadFaction)
+		{
+			if (m_HeadFaction)
+				m_HeadFaction.GetOnFactionChanged().Remove(OnHeadFactionChanged);
+
+			m_HeadFaction = head;
+			if (head)
+				head.GetOnFactionChanged().Insert(OnHeadFactionChanged);
+		}
+
+		Faction faction = null;
+		if (head)
+			faction = head.GetAffiliatedFaction();
+
+		if (m_Faction && m_Faction.GetAffiliatedFaction() != faction)
+			m_Faction.SetAffiliatedFaction(faction);
+
+		// the trailers behind us follow the same vehicle
+		IEntity towed = GetTowedTrailer();
+		if (!towed)
+			return;
+
+		SST_SemiTrailerComponent next = SST_SemiTrailerComponent.Cast(towed.FindComponent(SST_SemiTrailerComponent));
+		if (next && next != this)
+			next.UpdateFaction(depth + 1);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected void OnHeadFactionChanged(FactionAffiliationComponent owner, Faction previousFaction, Faction newFaction)
+	{
+		UpdateFaction();
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -282,7 +367,7 @@ class SST_SemiTrailerComponent : ScriptComponent
 	//! Server: put it down again when someone (game master) moved it
 	protected void CheckParked()
 	{
-		if (m_Tractor || !m_bParked)
+		if (m_Tractor || !m_bParked || m_fFallTime > 0)
 			return;
 
 		IEntity owner = GetOwner();
@@ -311,8 +396,24 @@ class SST_SemiTrailerComponent : ScriptComponent
 		if (!GetParkedPose(owner, mat))
 			owner.GetWorldTransform(mat);
 
-		owner.SetWorldTransform(mat);
-		owner.Update();
+		vector current[4];
+		owner.GetWorldTransform(current);
+		float drop = current[3][1] - mat[3][1];
+		ChimeraWorld world = GetGame().GetWorld();
+		if (drop > FALL_MIN && world)
+		{
+			// free fall: drop = g t^2 / 2
+			m_fFallTime = Math.Sqrt(2 * drop / GRAVITY);
+			m_FallStart = world.GetServerTimestamp();
+			m_vFallPos = current[3];
+			m_vFallAng = GetAngles(current);
+		}
+		else
+		{
+			m_fFallTime = 0;
+			owner.SetWorldTransform(mat);
+			owner.Update();
+		}
 
 		m_vParkPos = mat[3];
 		m_vParkAng = GetAngles(mat);
@@ -322,6 +423,79 @@ class SST_SemiTrailerComponent : ScriptComponent
 		m_fIdle = 0;
 		EnsurePhysics();
 		Replication.BumpMe();
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! Falling to the parked pose (every machine, from the server clock). True while it falls.
+	//! It turns from where it was let go of to its parked pose on the way down.
+	protected bool UpdateFall(IEntity owner)
+	{
+		if (m_fFallTime <= 0)
+			return false;
+
+		float t = m_fFallTime;
+		ChimeraWorld world = GetGame().GetWorld();
+		if (world)
+			t = world.GetServerTimestamp().DiffSeconds(m_FallStart);
+
+		vector rot[3];
+		vector mat[4];
+		if (t >= m_fFallTime)
+		{
+			// down
+			m_fFallTime = 0;
+			Math3D.AnglesToMatrix(m_vParkAng, rot);
+			mat[0] = rot[0];
+			mat[1] = rot[1];
+			mat[2] = rot[2];
+			mat[3] = m_vParkPos;
+			owner.SetWorldTransform(mat);
+			owner.Update();
+			m_fIdle = 0;
+			return false;
+		}
+
+		// distance fallen grows with the square of the time
+		float frac = 0;
+		if (t > 0)
+			frac = (t / m_fFallTime) * (t / m_fFallTime);
+
+		float qFrom[4];
+		float qTo[4];
+		float q[4];
+		Math3D.AnglesToMatrix(m_vFallAng, rot);
+		Math3D.MatrixToQuat(rot, qFrom);
+		Math3D.AnglesToMatrix(m_vParkAng, rot);
+		Math3D.MatrixToQuat(rot, qTo);
+
+		// the short way round
+		if (qFrom[0] * qTo[0] + qFrom[1] * qTo[1] + qFrom[2] * qTo[2] + qFrom[3] * qTo[3] < 0)
+		{
+			for (int i = 0; i < 4; i++)
+			{
+				qTo[i] = -qTo[i];
+			}
+		}
+
+		Math3D.QuatLerp(q, qFrom, qTo, frac);
+		float len = Math.Sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
+		if (len > 0)
+		{
+			for (int k = 0; k < 4; k++)
+			{
+				q[k] = q[k] / len;
+			}
+		}
+
+		Math3D.QuatToMatrix(q, rot);
+		mat[0] = rot[0];
+		mat[1] = rot[1];
+		mat[2] = rot[2];
+		mat[3] = m_vFallPos + (m_vParkPos - m_vFallPos) * frac;
+		owner.SetWorldTransform(mat);
+		owner.Update();
+		m_fIdle = 0;
+		return true;
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -422,9 +596,21 @@ class SST_SemiTrailerComponent : ScriptComponent
 	//------------------------------------------------------------------------------------------------
 	protected float GroundY(IEntity owner, vector pos, float nearY)
 	{
+		float y = TraceGround(owner, pos, nearY + 4, nearY - 6);
+
+		// let go of high up (game master): it falls down to there
+		if (y <= NO_GROUND)
+			y = TraceGround(owner, pos, nearY - 6, nearY - FALL_SEARCH);
+
+		return y;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected float TraceGround(IEntity owner, vector pos, float fromY, float toY)
+	{
 		TraceParam param = new TraceParam();
-		param.Start = Vector(pos[0], nearY + 4, pos[2]);
-		param.End = Vector(pos[0], nearY - 6, pos[2]);
+		param.Start = Vector(pos[0], fromY, pos[2]);
+		param.End = Vector(pos[0], toY, pos[2]);
 		param.Flags = TraceFlags.WORLD | TraceFlags.ENTS;
 		param.LayerMask = EPhysicsLayerDefs.VehicleCast;
 
@@ -554,6 +740,44 @@ class SST_SemiTrailerComponent : ScriptComponent
 	}
 
 	//------------------------------------------------------------------------------------------------
+	//! Shot tyres of this trailer and the ones it tows: rolling drag times the mass on that wheel
+	//! [kg], summed per side (left: x < 0). The tractor turns that into drag on its own wheels.
+	void GetTrainTyreDrag(inout float left, inout float right, int depth = 0)
+	{
+		if (depth >= SST_SemiTractorComponent.MAX_CHAIN)
+			return;
+
+		int count = GetWheelCount();
+		if (count > 0)
+		{
+			// the axles carry their share, the rest is on the kingpin
+			float wheelMass = GetMass() * m_fAxleShare / count;
+			for (int i = 0; i < count; i++)
+			{
+				if (!m_aWheels.IsIndexValid(i) || !m_aWheels[i])
+					continue;
+
+				float drag = m_aWheels[i].GetRollingDrag();
+				if (drag <= 0)
+					continue;
+
+				if (m_aWheelPos[i][0] < 0)
+					left += drag * wheelMass;
+				else
+					right += drag * wheelMass;
+			}
+		}
+
+		IEntity towed = GetTowedTrailer();
+		if (!towed)
+			return;
+
+		SST_SemiTrailerComponent next = SST_SemiTrailerComponent.Cast(towed.FindComponent(SST_SemiTrailerComponent));
+		if (next && next != this)
+			next.GetTrainTyreDrag(left, right, depth + 1);
+	}
+
+	//------------------------------------------------------------------------------------------------
 	protected float GetTyreState()
 	{
 		if (!m_bWheelsFound)
@@ -566,6 +790,52 @@ class SST_SemiTrailerComponent : ScriptComponent
 		}
 
 		return sum;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! A wreck can't be coupled any more, so once no vehicle stands under it, the colliders over the
+	//! tractor (m_sNoVehicleGeoms) collide with vehicles again. Repaired, they don't.
+	protected void UpdateWreckCollision()
+	{
+		bool solid = IsWrecked() && !m_Tractor;
+		if (solid == m_bSolidWreck)
+			return;
+
+		// a tractor that's still under the front would be thrown out of the colliders
+		if (solid && IsVehicleInside())
+			return;
+
+		m_bSolidWreck = solid;
+		Physics phys = GetOwner().GetPhysics();
+		if (phys && m_bLayersInit)
+			ApplyLayers(phys);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected bool IsVehicleInside()
+	{
+		IEntity owner = GetOwner();
+		vector mins, maxs;
+		vector mat[4];
+		owner.GetBounds(mins, maxs);
+		owner.GetTransform(mat);
+
+		m_bVehicleFound = false;
+		owner.GetWorld().QueryEntitiesByOBB(mins, maxs, mat, OnVehicleFound, IsOtherVehicle);
+		return m_bVehicleFound;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected bool IsOtherVehicle(IEntity ent)
+	{
+		return Vehicle.Cast(ent) && ent.GetRootParent() != GetOwner();
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected bool OnVehicleFound(IEntity ent)
+	{
+		m_bVehicleFound = true;
+		return false;
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -857,8 +1127,10 @@ class SST_SemiTrailerComponent : ScriptComponent
 			if (!m_bLayersInit)
 				EnsurePhysics();
 
+			bool falling = m_bParked && UpdateFall(owner);
+
 			// clients take the parked pose from the server
-			if (m_bParked && !Replication.IsServer() && (m_bApplyPark || vector.DistanceSq(owner.GetOrigin(), m_vParkPos) > 0.0001))
+			if (!falling && m_bParked && !Replication.IsServer() && (m_bApplyPark || vector.DistanceSq(owner.GetOrigin(), m_vParkPos) > 0.0001))
 			{
 				m_bApplyPark = false;
 				vector rot[3];
@@ -1040,12 +1312,11 @@ class SST_SemiTrailerComponent : ScriptComponent
 		// the front of the trailer sits over the tractor, keep vehicles out of those colliders
 		array<string> names = {};
 		m_sNoVehicleGeoms.Split(" ", names, true);
-		int vehicleLayer = EPhysicsLayerDefs.VehicleSimple;
 		foreach (string name : names)
 		{
 			int idx = phys.GetGeom(name);
 			if (idx >= 0)
-				m_aGeomMasks[idx] = m_aGeomMasks[idx] & ~vehicleLayer;
+				m_aNoVehicleGeoms.Insert(idx);
 		}
 
 		m_iCargoGeom = phys.GetGeom(m_sCargoGeom);
@@ -1060,7 +1331,7 @@ class SST_SemiTrailerComponent : ScriptComponent
 			int mask = m_aGeomMasks[i];
 			if (i == m_iCargoGeom && !m_bHasCargo)
 				mask = 0;
-			else if (m_bNoVehicles)
+			else if (m_bNoVehicles || (!m_bSolidWreck && m_aNoVehicleGeoms.Contains(i)))
 				mask = mask & ~EPhysicsLayerDefs.VehicleSimple;
 
 			phys.SetGeomInteractionLayer(i, mask);
@@ -1119,6 +1390,7 @@ class SST_SemiTrailerComponent : ScriptComponent
 
 	//------------------------------------------------------------------------------------------------
 	vector GetCargoCenter() { return m_vCargoCenter; }
+	vector GetCargoSize() { return m_vCargoSize; }
 
 	//------------------------------------------------------------------------------------------------
 	//! Can this entity go on the deck: it has the cargo component of this trailer and the deck is free

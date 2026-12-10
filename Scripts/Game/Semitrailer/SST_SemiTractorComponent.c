@@ -142,6 +142,9 @@ class SST_SemiTractorComponent : ScriptGameComponent
 
 	// braking
 	protected float m_fWheelLoad;			// mass of the train that is in the wheels of the tractor now [kg]
+	protected bool m_bTyreDrag;				// drag of shot trailer tyres is on our wheels
+	protected ref array<float> m_aDragBase = {};	// rolling drag of each wheel of ours without the trailers (its own damage)
+	protected ref array<float> m_aDragSet = {};	// what we set last, vanilla changed it when it differs
 
 	// curves
 	protected bool m_bCurveKnown;
@@ -500,6 +503,13 @@ class SST_SemiTractorComponent : ScriptGameComponent
 	}
 
 	//------------------------------------------------------------------------------------------------
+	//! Fifth wheel (kingpin of a semitrailer on us), tractor space
+	vector GetFifthWheelPos()
+	{
+		return m_vFifthWheel;
+	}
+
+	//------------------------------------------------------------------------------------------------
 	//! Where a trailer of this kind hangs on us, tractor space
 	protected vector CouplePoint(bool drawbar)
 	{
@@ -595,6 +605,45 @@ class SST_SemiTractorComponent : ScriptGameComponent
 	}
 
 	//------------------------------------------------------------------------------------------------
+	//! Game master: the free tractor whose fifth wheel (or tow hook) is nearest to the kingpin (or
+	//! drawbar eye) of the trailer, within radius. How they stand doesn't matter, coupling lines the
+	//! trailer up behind it (InitState, ResetState).
+	static SST_SemiTractorComponent FindNearestTractor(IEntity trailer, float radius)
+	{
+		vector kingpin = trailer.GetOrigin();
+		SST_SemiTractorComponent nearest;
+		float nearestDist = radius;
+		foreach (SST_SemiTractorComponent tractor : s_aTractors)
+		{
+			if (!tractor || tractor.GetTrailer() || tractor.IsDestroyed() || !tractor.CanTow(trailer))
+				continue;
+
+			float dist = vector.Distance(tractor.GetCouplePointFor(trailer), kingpin);
+			if (dist <= nearestDist)
+			{
+				nearest = tractor;
+				nearestDist = dist;
+			}
+		}
+
+		return nearest;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! Where the kingpin (or drawbar eye) of this trailer would hang on us, world space
+	vector GetCouplePointFor(IEntity trailer)
+	{
+		return GetOwner().CoordToParent(CouplePoint(HasDrawbar(trailer)));
+	}
+
+	//------------------------------------------------------------------------------------------------
+	bool IsDestroyed()
+	{
+		DamageManagerComponent damage = DamageManagerComponent.Cast(GetOwner().FindComponent(DamageManagerComponent));
+		return damage && damage.GetState() == EDamageState.DESTROYED;
+	}
+
+	//------------------------------------------------------------------------------------------------
 	//! Server: lock the jaws when we back under a parked trailer
 	protected void ScanForTrailer(IEntity owner, float timeSlice)
 	{
@@ -683,6 +732,7 @@ class SST_SemiTractorComponent : ScriptGameComponent
 			CarryMass(owner, 0);
 			LoadWheels(owner, 0);
 			SetPull(owner, 1);
+			SetTyreDrag(owner, 0, 0);
 			if (Replication.IsServer() && GetGame().InPlayMode())
 				ScanForTrailer(owner, timeSlice);
 
@@ -764,6 +814,11 @@ class SST_SemiTractorComponent : ScriptGameComponent
 		CarryMass(owner, KingpinMass(owner));
 		LoadWheels(owner, PushingMass(owner));
 		SetPull(owner, TrainPull(owner));
+
+		float dragLeft = 0;
+		float dragRight = 0;
+		m_TrailerComp.GetTrainTyreDrag(dragLeft, dragRight);
+		SetTyreDrag(owner, dragLeft, dragRight);
 
 		ApplyPose(owner, trailer);
 	}
@@ -1192,6 +1247,82 @@ class SST_SemiTractorComponent : ScriptGameComponent
 		for (int i = 0; i < wheels; i++)
 		{
 			m_Engine.WheelSetMassState(i, m_Engine.WheelGetMass(i) + 2 * mass / wheels);
+		}
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! A shot tyre in the train drags like one on the truck. Vanilla gives a damaged wheel a rolling
+	//! drag (SCR_WheelHitZone.UpdateWheelState: WheelSetRollingDrag 0.1 punctured, 1 destroyed). The
+	//! trailer wheels are not in the wheel simulation, so their drag goes onto our wheels of the same
+	//! side, scaled by the load: drag times the mass on the trailer wheel, shared by our wheels of that
+	//! side by the mass on each of them. So the truck pulls to the side of the shot tyre and needs more
+	//! power. A wheel never gets more than a destroyed one has (1). Our own damage stays: vanilla sets
+	//! the drag again when a wheel of ours changes its state, that becomes the base then.
+	//! left / right: [kg] from SST_SemiTrailerComponent.GetTrainTyreDrag. Runs on every machine, like LoadWheels.
+	protected void SetTyreDrag(IEntity owner, float left, float right)
+	{
+		if (!m_bTyreDrag && left <= 0 && right <= 0)
+			return;
+
+		FindEngine(owner);
+		if (!m_Engine || !m_Engine.IsValid())
+			return;
+
+		int wheels = m_Engine.WheelCount();
+		Physics phys = owner.GetPhysics();
+		if (wheels <= 0 || !phys)
+			return;
+
+		if (m_aDragBase.Count() != wheels)
+		{
+			m_aDragBase.Clear();
+			m_aDragSet.Clear();
+			for (int i = 0; i < wheels; i++)
+			{
+				float drag = m_Engine.WheelGetRollingDrag(i);
+				m_aDragBase.Insert(drag);
+				m_aDragSet.Insert(drag);
+			}
+		}
+
+		// mass on each of our wheels and how many there are on each side
+		float wheelMass = phys.GetMass() / wheels;
+		int leftWheels = 0;
+		for (int i = 0; i < wheels; i++)
+		{
+			if (m_Engine.WheelGetPosition(i)[0] < 0)
+				leftWheels++;
+		}
+
+		int rightWheels = wheels - leftWheels;
+		m_bTyreDrag = left > 0 || right > 0;
+		for (int i = 0; i < wheels; i++)
+		{
+			float current = m_Engine.WheelGetRollingDrag(i);
+			if (!float.AlmostEqual(current, m_aDragSet[i]))
+				m_aDragBase[i] = current;
+
+			float extra = 0;
+			if (wheelMass > 0)
+			{
+				if (m_Engine.WheelGetPosition(i)[0] < 0)
+				{
+					if (leftWheels > 0)
+						extra = left / (leftWheels * wheelMass);
+				}
+				else if (rightWheels > 0)
+				{
+					extra = right / (rightWheels * wheelMass);
+				}
+			}
+
+			float drag = m_aDragBase[i];
+			if (extra > 0)
+				drag = Math.Max(drag, Math.Min(drag + extra, 1));
+
+			m_aDragSet[i] = drag;
+			if (!float.AlmostEqual(current, drag))
+				m_Engine.WheelSetRollingDrag(i, drag);
 		}
 	}
 

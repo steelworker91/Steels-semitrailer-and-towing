@@ -133,6 +133,18 @@ GenericEntity {
     }
    }
    additionalActions {
+    SST_TrailerRefundAction "{18EBA2DFFB38113E}" {
+     ParentContextList {
+      "coupling"
+     }
+     UIInfo SCR_ActionUIInfo "{93A22F50689C1136}" : "{04CF2089F45CCD59}Prefabs/Vehicles/Core/Configs/Actions/ActionUIInfo/ActionUIInfo_Decommission.conf" {
+     }
+     Duration 1.5
+     "Sort Priority" 30
+     m_bLoopAction 0
+     m_bLowerWeaponOnUse 1
+     m_eShownInVehicleState NOT_IN_VEHICLE
+    }
     SST_TrailerCouplingAction "{99A026D61C0BDD2A}" {
      ParentContextList {
       "coupling"
@@ -214,6 +226,7 @@ GenericEntity {
     Name "Flatbed Trailer"
     Icon "{7877F2AE488CEDE5}UI/Textures/Editor/SST_Icon_Flatbed.edds"
     Description "Flatbed semitrailer. Back a tractor under the kingpin to couple it, uncouple it at the front left of the trailer."
+    m_Image "{41AA0CF09B98D018}UI/Textures/EditorPreviews/Vehicles/Wheeled/Semitrailer/us_flatbed_green.edds"
     m_aAuthoredLabels {
      CONTENT_MODDED TRAIT_STEELS_TRUCKS
     }
@@ -260,6 +273,43 @@ GenericEntity {
    m_vFifthWheel 0 -0.248 -11.3
    m_bTowHitch 1
    m_fHandCoupleRadius 3
+  }
+  SST_TrailerDamageManagerComponent "{011C2FD5DA1BB62B}" {
+   "Additional hit zones" {
+    SCR_VehicleHitZone Hull {
+     HZDefault 1
+     MaxHealth 4000
+     DamageReduction 10
+     DamageThreshold 2
+     "Collision multiplier" 0
+     "Melee multiplier" 0
+     "Kinetic multiplier" 0
+     "Fragmentation multiplier" 0
+     "Explosive multiplier" 2.8
+     "Incendiary multiplier" 0
+     "DamageState threshold" {
+      0.7 0.4 0.2
+     }
+     m_pDestructionHandler SCR_DestructionBaseHandler "{385A875400A2D976}" {
+      m_iWreckDelay 250
+      m_bAllowHideWreck 0
+     }
+     m_sDestructionParticle "{3528DFF4EE2BBD7C}Particles/Vehicle/Vehicle_explosion_medium_01.ptc"
+     m_vParticleOffset 0 1 -5.4
+     m_eHitZoneGroup HULL
+    }
+   }
+   m_aWreckMaterials {
+    SST_WreckMaterial "{35A3FD2803402597}" {
+     m_sMaterialName "SST_Semitrailer"
+     m_sMaterial "{E9857FBB16F0E223}Assets/Vehicles/Semitrailer/SST_SemitrailerWreck.emat"
+    }
+    SST_WreckMaterial "{EA72D002C5463F62}" {
+     m_sMaterialName "SST_TowHitch"
+     m_sMaterial "{DF0273C2298AE1F5}Assets/Vehicles/Semitrailer/SST_TowHitchWreck.emat"
+    }
+   }
+   m_sHubWreckMaterial "{9F551A089FCC1BFC}Assets/Vehicles/Semitrailer/SST_WheelHubWreck.emat"
   }
   RplComponent "{B9775BCD4F580E50}" {
   }

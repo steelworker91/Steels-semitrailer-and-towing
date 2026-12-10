@@ -1,0 +1,17 @@
+MetaFileClass {
+ Name "{DF0273C2298AE1F5}Assets/Vehicles/Semitrailer/SST_TowHitchWreck.emat"
+ Configurations {
+  EMATResourceClass PC {
+  }
+  EMATResourceClass XBOX_ONE : PC {
+  }
+  EMATResourceClass XBOX_SERIES : PC {
+  }
+  EMATResourceClass PS4 : PC {
+  }
+  EMATResourceClass PS5 : PC {
+  }
+  EMATResourceClass HEADLESS : PC {
+  }
+ }
+}

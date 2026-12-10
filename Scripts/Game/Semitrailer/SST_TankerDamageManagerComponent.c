@@ -1,12 +1,13 @@
 [ComponentEditorProps(category: "SST/Semitrailer", description: "Damage of the fuel semitrailer, the full tank goes up in a chain of fuel explosions")]
-class SST_TankerDamageManagerComponentClass : SCR_DamageManagerComponentClass
+class SST_TankerDamageManagerComponentClass : SST_TrailerDamageManagerComponentClass
 {
 }
 
 // The main blast comes from the vanilla fuel secondary explosion (the SST table has a tier above a full
 // vanilla fuel truck). On top of that the tank bursts at the front and at the rear, one after the other,
-// as long as there was enough fuel in it. Destroyed, the trailer keeps its models with burnt materials.
-class SST_TankerDamageManagerComponent : SCR_DamageManagerComponent
+// as long as there was enough fuel in it. The wreck (burnt materials, dropped from the tractor) is the
+// one of every semitrailer (SST_TrailerDamageManagerComponent).
+class SST_TankerDamageManagerComponent : SST_TrailerDamageManagerComponent
 {
 	[Attribute("{72BEEF40AF179763}Prefabs/Weapons/Warheads/Explosions/Explosion_Tnt_Large.et", UIWidgets.ResourceNamePicker, "Explosion where the tank bursts", params: "et", category: "Tank burst")]
 	protected ResourceName m_sBurstPrefab;
@@ -29,32 +30,10 @@ class SST_TankerDamageManagerComponent : SCR_DamageManagerComponent
 	[Attribute("", UIWidgets.ResourceNamePicker, "Burnt trailer frame", params: "emat", category: "Wreck")]
 	protected ResourceName m_sTrailerWreckMaterial;
 
-	[Attribute("", UIWidgets.ResourceNamePicker, "Burnt wheel hubs", params: "emat", category: "Wreck")]
-	protected ResourceName m_sHubWreckMaterial;
-
-	[Attribute("{B57AF51778168639}Assets/Vehicles/Wheeled/M923A1/Data/M923A1_Wreck_Wheel.emat", UIWidgets.ResourceNamePicker, "Burnt wheels (vanilla M923A1 wreck wheel, same model)", params: "emat", category: "Wreck")]
-	protected ResourceName m_sWheelWreckMaterial;
-
-	[Attribute("{8FBC3A6E946F056E}Common/Materials/Default_Transparent.emat", UIWidgets.ResourceNamePicker, "Decals burn off", params: "emat", category: "Wreck")]
-	protected ResourceName m_sDecalWreckMaterial;
-
 	//------------------------------------------------------------------------------------------------
-	protected override void OnDamageStateChanged(EDamageState newState, EDamageState previousDamageState, bool isJIP)
+	override protected void OnDamageStateChanged(EDamageState newState, EDamageState previousDamageState, bool isJIP)
 	{
 		super.OnDamageStateChanged(newState, previousDamageState, isJIP);
-
-		// the wreck look is local, every machine (and every joining player) sets it from the damage state
-		if (newState == EDamageState.DESTROYED || previousDamageState == EDamageState.DESTROYED)
-			SetWreck(newState == EDamageState.DESTROYED);
-
-		// The wheels sit in slots, and vanilla destroys what is in the slots of a destroyed entity
-		// (SCR_DestructionBaseHandler). Repaired, the trailer gets its tyres back as well.
-		if (!isJIP && previousDamageState == EDamageState.DESTROYED && newState != EDamageState.DESTROYED && Replication.IsServer())
-			RepairWheels();
-
-		// a wreck is not towed
-		if (!isJIP && newState == EDamageState.DESTROYED && Replication.IsServer())
-			DropFromTractor();
 
 		if (isJIP || newState != EDamageState.DESTROYED || m_sBurstPrefab.IsEmpty())
 			return;
@@ -69,35 +48,6 @@ class SST_TankerDamageManagerComponent : SCR_DamageManagerComponent
 
 		GetGame().GetCallqueue().CallLater(Burst, m_iBurstDelay, false, m_vBurstFront);
 		GetGame().GetCallqueue().CallLater(Burst, m_iBurstDelay * 2, false, m_vBurstRear);
-	}
-
-	//------------------------------------------------------------------------------------------------
-	protected void RepairWheels()
-	{
-		IEntity child = GetOwner().GetChildren();
-		while (child)
-		{
-			if (child.FindComponent(SST_TrailerWheelComponent))
-			{
-				SCR_DamageManagerComponent wheelDamage = SCR_DamageManagerComponent.GetDamageManager(child);
-				if (wheelDamage)
-					wheelDamage.FullHeal();
-			}
-
-			child = child.GetSibling();
-		}
-	}
-
-	//------------------------------------------------------------------------------------------------
-	protected void DropFromTractor()
-	{
-		SST_SemiTrailerComponent trailer = SST_SemiTrailerComponent.Cast(GetOwner().FindComponent(SST_SemiTrailerComponent));
-		if (!trailer || !trailer.GetTractor())
-			return;
-
-		SST_SemiTractorComponent tractor = SST_SemiTractorComponent.Cast(trailer.GetTractor().FindComponent(SST_SemiTractorComponent));
-		if (tractor)
-			tractor.Uncouple();
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -117,90 +67,14 @@ class SST_TankerDamageManagerComponent : SCR_DamageManagerComponent
 	}
 
 	//------------------------------------------------------------------------------------------------
-	//! Burnt materials on the same models (the trailer xob, the vanilla wheels and the hubs), false puts
-	//! the original materials back after a repair
-	protected void SetWreck(bool wreck)
-	{
-		IEntity owner = GetOwner();
-		if (!owner)
-			return;
-
-		RemapTrailer(owner, wreck);
-
-		IEntity child = owner.GetChildren();
-		while (child)
-		{
-			if (child.FindComponent(SST_TrailerWheelComponent))
-			{
-				RemapAll(child, wreck, m_sWheelWreckMaterial);
-
-				IEntity hub = child.GetChildren();
-				while (hub)
-				{
-					RemapAll(hub, wreck, m_sHubWreckMaterial);
-					hub = hub.GetSibling();
-				}
-			}
-
-			child = child.GetSibling();
-		}
-	}
-
-	//------------------------------------------------------------------------------------------------
-	protected void RemapTrailer(IEntity ent, bool wreck)
-	{
-		VObject obj = ent.GetVObject();
-		if (!obj)
-			return;
-
-		string remap;
-		if (wreck)
-		{
-			string materials[256];
-			int count = obj.GetMaterials(materials);
-			for (int i = 0; i < count; i++)
-			{
-				string target = WreckMaterialFor(materials[i]);
-				if (!target.IsEmpty())
-					remap += string.Format("$remap '%1' '%2';", materials[i], target);
-			}
-		}
-
-		ent.SetObject(obj, remap);
-		ent.Update();
-	}
-
-	//------------------------------------------------------------------------------------------------
-	protected void RemapAll(IEntity ent, bool wreck, ResourceName material)
-	{
-		VObject obj = ent.GetVObject();
-		if (!obj)
-			return;
-
-		string remap;
-		if (wreck && !material.IsEmpty())
-		{
-			string materials[256];
-			int count = obj.GetMaterials(materials);
-			for (int i = 0; i < count; i++)
-			{
-				remap += string.Format("$remap '%1' '%2';", materials[i], material);
-			}
-		}
-
-		ent.SetObject(obj, remap);
-		ent.Update();
-	}
-
-	//------------------------------------------------------------------------------------------------
 	//! Material names of the tanker model: SST_Tank*, SST_Semitrailer* and the decal sheet
-	protected ResourceName WreckMaterialFor(string material)
+	override protected ResourceName WreckMaterialFor(string material)
 	{
 		string name = material;
 		name.ToLower();
 
 		if (name.Contains("decal"))
-			return m_sDecalWreckMaterial;
+			return super.WreckMaterialFor(material);
 
 		if (name.Contains("tank"))
 			return m_sTankWreckMaterial;
@@ -208,6 +82,6 @@ class SST_TankerDamageManagerComponent : SCR_DamageManagerComponent
 		if (name.Contains("semitrailer"))
 			return m_sTrailerWreckMaterial;
 
-		return ResourceName.Empty;
+		return super.WreckMaterialFor(material);
 	}
 }
